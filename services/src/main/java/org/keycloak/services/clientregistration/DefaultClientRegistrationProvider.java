@@ -36,6 +36,7 @@ import org.keycloak.connections.httpclient.HttpClientProvider;
 import org.keycloak.events.EventType;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.utils.ModelToRepresentation;
 import org.keycloak.models.utils.RepresentationToModel;
 import org.keycloak.protocol.saml.EntityDescriptorDescriptionConverter;
 import org.keycloak.protocol.saml.SamlConfigAttributes;
@@ -67,7 +68,9 @@ public class DefaultClientRegistrationProvider extends AbstractClientRegistratio
         }
 
         client = create(context, EventType.CLIENT_REGISTER);
+        ClientModel clientModel = session.getContext().getRealm().getClientByClientId(client.getClientId());
         validateClient(client, true);
+        client.setProtocolMappers(ModelToRepresentation.toRepresentation(clientModel, session).getProtocolMappers());
         URI uri = session.getContext().getUri().getAbsolutePathBuilder().path(client.getClientId()).build();
         return Response.created(uri).entity(client).build();
     }
@@ -91,6 +94,9 @@ public class DefaultClientRegistrationProvider extends AbstractClientRegistratio
         client = update(clientId, context, null);
         updateAuthorizationSettings(client, authorizationSettings);
         validateClient(client, false);
+        client.setProtocolMappers(ModelToRepresentation.toRepresentation(session.getContext()
+                .getRealm()
+                .getClientByClientId(clientId), session).getProtocolMappers());
         return Response.ok(client).build();
     }
 
