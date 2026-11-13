@@ -3,9 +3,6 @@ name: Stability - Clustering
 on:
   workflow_dispatch:
 
-env:
-  MAVEN_ARGS: "-B -nsu -s .github/maven-ci-settings.xml -Daether.connector.http.connectionMaxTtl=25 -Daether.connector.connectTimeout=5000 -Daether.connector.requestTimeout=15000"
-
 defaults:
   run:
     shell: bash

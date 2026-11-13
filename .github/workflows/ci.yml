@@ -10,8 +10,6 @@ on:
   workflow_dispatch:
 
 env:
-  # maven-ci-settings.xml mirrors jboss-public-repository* to Central to avoid repository.jboss.org hangs.
-  MAVEN_ARGS: "-B -nsu -s .github/maven-ci-settings.xml -Daether.connector.http.connectionMaxTtl=25 -Daether.connector.connectTimeout=5000 -Daether.connector.requestTimeout=15000"
   SUREFIRE_RERUN_FAILING_COUNT: 2
   SUREFIRE_RETRY: "-Dsurefire.rerunFailingTestsCount=2"
   KC_TEST_GITHUB_SLOW_METHOD: "10"
