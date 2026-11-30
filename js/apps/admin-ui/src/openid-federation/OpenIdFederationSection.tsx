@@ -17,8 +17,9 @@ import {
   KeycloakSpinner,
 } from "@keycloak/keycloak-ui-shared";
 import { useRealm } from "../context/realm-context/RealmContext";
-import { convertFormValuesToObject, isEmptyValue } from "../util";
+import { convertFormValuesToObject } from "../util";
 import type TrustMarkRepresentation from "@keycloak/keycloak-admin-client/lib/defs/trustMarkRepresentation";
+import { mergeOpenIdFederationFormValues } from "./realm-update";
 
 export default function OpenIdFederationSection() {
   const { t } = useTranslation();
@@ -80,29 +81,8 @@ export default function OpenIdFederationSection() {
       );
     }
 
-    const emptyOpenIdFederationFields: (keyof RealmRepresentation)[] = [
-      "openIdFederationContacts",
-      "openIdFederationHistoricalKeysEndpoint",
-      "openIdFederationLogoUri",
-      "openIdFederationOrganizationName",
-      "openIdFederationOrganizationUri",
-      "openIdFederationPolicyUri",
-      "openIdFederationTosUri",
-      "openIdFederationResolveEndpoint",
-    ];
-
-    for (const field of emptyOpenIdFederationFields) {
-      if (isEmptyValue(r[field])) {
-        delete r[field];
-      }
-    }
-
     try {
-      const savedRealm: RealmRepresentation = {
-        ...realm,
-        ...r,
-        id: r.realm,
-      };
+      const savedRealm = mergeOpenIdFederationFormValues(realm!, r);
 
       // For the default value, null is expected instead of an empty string.
       if (savedRealm.smtpServer?.port === "") {
