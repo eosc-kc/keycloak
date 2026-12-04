@@ -14,12 +14,13 @@ import org.keycloak.representations.openid_federation.TrustChainResolution;
 public interface TrustChainProcessor extends Provider {
 
     TrustChainResolution constructTrustChains(String leafToken, EntityStatement leafEs, OpenIdFederationGeneralConfig openIdFederationGeneralConfig, boolean forRp);
+    String getOwnTrustChains(EntityStatement myEntityStatement, String trustAnchor, OpenIdFederationGeneralConfig openIdFederationGeneralConfig);
     EntityStatement parseAndValidateSelfSigned(String token);
     boolean validateEntityStatementFields(EntityStatement statement, String issuer, String subject);
     void validationRules(EntityStatement statement, boolean checkAudience);
     JSONWebKeySet getKeySet(RealmModel realm);
     IdentityProviderModel updateIdP(IdentityProviderModel model, RealmModel realm, UriInfo frontendUriInfo, UriInfo backendUriInfo) throws Exception;
     IdentityProviderModel rPexcplicitRegistration(String opIssuer, IdentityProviderModel model, RealmModel realm, UriInfo frontendUriInfo, UriInfo backendUriInfo) throws Exception;
+    IdentityProviderModel rPAutomaticRegistration(String opIssuer, IdentityProviderModel model, RealmModel realm, UriInfo frontendUriInfo) throws Exception;
     boolean isValidUrl(String urlString);
-
 }

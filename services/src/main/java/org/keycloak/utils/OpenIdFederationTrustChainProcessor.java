@@ -26,6 +26,7 @@ import org.keycloak.broker.oidc.OIDCIdentityProvider;
 import org.keycloak.broker.oidc.OIDCIdentityProviderConfig;
 import org.keycloak.broker.oidc.OIDCIdentityProviderFactory;
 import org.keycloak.broker.oidc.federation.OpenIdFederationExplicitIdentityProviderConfig;
+import org.keycloak.broker.oidc.federation.OpenIdFederationExplicitIdentityProviderFactory;
 import org.keycloak.common.VerificationException;
 import org.keycloak.common.util.Time;
 import org.keycloak.crypto.KeyType;
@@ -55,6 +56,7 @@ import org.keycloak.protocol.oidc.OIDCConfigAttributes;
 import org.keycloak.protocol.oidc.OIDCLoginProtocol;
 import org.keycloak.protocol.oidc.OIDCLoginProtocolService;
 import org.keycloak.protocol.oidc.OIDCWellKnownProvider;
+import org.keycloak.protocol.oidc.federation.OpenIdFederationWellKnownProvider;
 import org.keycloak.protocol.trustchain.TrustChainProcessor;
 import org.keycloak.representations.openid_federation.AbstractMetadataPolicy;
 import org.keycloak.representations.openid_federation.EntityStatement;
@@ -73,6 +75,7 @@ import org.keycloak.services.scheduled.OpenIdFederationIdPExpirationTask;
 import org.keycloak.timer.TimerProvider;
 import org.keycloak.urls.UrlType;
 import org.keycloak.util.JWKSUtils;
+import org.keycloak.util.JsonSerialization;
 import org.keycloak.util.TokenUtil;
 
 import org.apache.http.entity.ContentType;
@@ -100,7 +103,7 @@ public class OpenIdFederationTrustChainProcessor implements TrustChainProcessor 
         List<TrustChainResolution> trustChainResolutions = subTrustChains(leafToken, leafEs.getSubject(), leafEs, openIdFederationGeneralConfig, new HashSet<>(), forRp, 0);
 
         for (TrustChainResolution trustChainResolution : trustChainResolutions) {
-            if (Duration.between(startTime, Instant.now()).toSeconds() > openIdFederationGeneralConfig.getTotalTimeout() ) {
+            if (Duration.between(startTime, Instant.now()).toSeconds() > openIdFederationGeneralConfig.getTotalTimeout()) {
                 throw new ErrorResponseException(Errors.TRUST_CHAIN_RESOLUTION_TIMEOUT, "Trust chain resolution exceeded the configured time limit.", Response.Status.BAD_REQUEST);
             }
             //combine policies if valid till now
@@ -158,50 +161,31 @@ public class OpenIdFederationTrustChainProcessor implements TrustChainProcessor 
                                 return;
                             }
 
-                            // (Retained from Fix-03: Add the exact authority hint URL to visitedNodes)
                             visitedNodes.add(authHint);
 
-                            String encodedSubNodeSelf = OpenIdFederationUtils.getSelfSignedToken(authHint, session);
-                            OpenIdFederationConfig trustAnchorConfig = openIdFederationGeneralConfig.getOpenIdFederationList().stream().filter(x -> authHint.equals(x.getTrustAnchor())).findAny().orElse(null);
-                            EntityStatement subNodeSelfES = trustAnchorConfig != null ? parseAndValidateTrustAnchorEntityConfiguration(trustAnchorConfig, encodedSubNodeSelf) : parseAndValidateSelfSigned(encodedSubNodeSelf);
-                            if (!validateEntityStatementFields(subNodeSelfES, authHint, authHint)) {
-                                throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "Trust chain is not valid", Response.Status.BAD_REQUEST);
-                            }
-                            logger.debug(String.format("EntityStatement of %s about %s. AuthHints: %s", subNodeSelfES.getIssuer(), subNodeSelfES.getSubject(), subNodeSelfES.getAuthorityHints()));
-
-                            String encodedSubNodeSubordinate = OpenIdFederationUtils.getSubordinateToken(subNodeSelfES.getMetadata().getFederationEntity().getFederationFetchEndpoint(), leafEs.getSubject(), session);
-                            EntityStatement subNodeSubordinateES = parseAndValidateSelfSigned(encodedSubNodeSubordinate, EntityStatement.class, subNodeSelfES.getJwks(), "entity-statement+jwt");
-                            if (!validateEntityStatementFields(subNodeSubordinateES, authHint, leafEs.getSubject())) {
-                                throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "Trust chain is not valid", Response.Status.BAD_REQUEST);
-                            }
-
-                            // Verify the child's token with the keys attested by the superior in subNodeSubordinateES
-                            if (childToken != null) {
-                                try {
-                                    parseAndValidateSelfSigned(childToken, EntityStatement.class, subNodeSubordinateES.getJwks(), "entity-statement+jwt");
-                                } catch (Exception e) {
-                                    throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "Child token fails verification against superior's attested JWKS", Response.Status.BAD_REQUEST);
-                                }
-                            }
+                            SuperiorHop hop = resolveSuperiorStep(childToken, leafEs, authHint, openIdFederationGeneralConfig);
+                            EntityStatement subNodeSelfES = hop.subNodeSelfES();
+                            EntityStatement subNodeSubordinateES = hop.subNodeSubordinateES();
+                            OpenIdFederationConfig trustAnchorConfig = hop.trustAnchorConfig();
 
                             if (leafEs.getSubject().equals(initialEntity) && (subNodeSubordinateES.getMetadata() == null ||
                                     ((forRp && subNodeSubordinateES.getMetadata().getRelyingPartyMetadata() == null) || (!forRp && subNodeSubordinateES.getMetadata().getOpenIdProviderMetadata() == null)))
                                     && !OpenIdFederationUtils.containedInListEndpoint(subNodeSelfES.getMetadata().getFederationEntity().getFederationListEndpoint(), forRp ? EntityTypeEnum.OPENID_RELYING_PARTY.getValue() : EntityTypeEnum.OPENID_PROVIDER.getValue(), initialEntity, session)) {
-                                //check that RP is registered as RP in immediate superior
+                                //check that RP/OP is registered in immediate superior
                                 throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "Trust chain is not valid", Response.Status.BAD_REQUEST);
                             }
-                            logger.debug(String.format("EntityStatement of %s about %s. AuthHints: %s", subNodeSubordinateES.getIssuer(), subNodeSubordinateES.getSubject(), subNodeSubordinateES.getAuthorityHints()));
 
                             visitedNodes.add(subNodeSelfES.getSubject());
-                            if (trustAnchorConfig != null ) {
+                            if (trustAnchorConfig != null) {
                                 TrustChainResolution trustAnchor = new TrustChainResolution();
                                 trustAnchor.getParsedChain().add(0, subNodeSelfES);
                                 trustAnchor.setTrustAnchorId(authHint);
-                                trustAnchor.setExpirationTime(subNodeSelfES.getExp());
+                                long exp = Math.min(subNodeSelfES.getExp(), subNodeSubordinateES.getExp());
+                                trustAnchor.setExpirationTime(exp);
                                 chainsList.add(trustAnchor);
                             } else {
                                 // Pass depth + 1 to the next recursive level
-                                List<TrustChainResolution> subList = subTrustChains(encodedSubNodeSelf, initialEntity, subNodeSelfES, openIdFederationGeneralConfig, visitedNodes, forRp, depth + 1);
+                                List<TrustChainResolution> subList = subTrustChains(hop.encodedSubNodeSelf(), initialEntity, subNodeSelfES, openIdFederationGeneralConfig, visitedNodes, forRp, depth + 1);
                                 for (TrustChainResolution tcr : subList) {
                                     tcr.getParsedChain().add(0, subNodeSelfES);
                                     if (subNodeSelfES.getExp().compareTo(tcr.getExpirationTime()) < 0) {
@@ -239,6 +223,164 @@ public class OpenIdFederationTrustChainProcessor implements TrustChainProcessor 
         }
 
         return chainsList;
+    }
+
+    /**
+     * Builds the serialized JSON array representing this RP's own Trust Chain up to the specified Trust Anchor §4 & §10.3.1 (Using a Request Object).
+     *
+     * @param myEntityStatement                      own EntityStatement
+     * @param trustAnchorId                   the target Trust Anchor Entity ID
+     * @param openIdFederationGeneralConfig realm federation configuration
+     * @return JSON string array [leaf_ec, sub_stmt_1, ..., ta_ec], or null if no valid chain or serialization fails
+     */
+    @Override
+    public String getOwnTrustChains(EntityStatement myEntityStatement, String trustAnchorId, OpenIdFederationGeneralConfig openIdFederationGeneralConfig) {
+        try {
+            Set<String> visitedNodes = new HashSet<>();
+            visitedNodes.add(myEntityStatement.getSubject());
+            String myConfig = session.tokens().encodeForOpenIdFederation(myEntityStatement);
+
+            List<String> chainTokens = resolveOwnTrustChainRecursive(
+                    myConfig,
+                    myEntityStatement,
+                    openIdFederationGeneralConfig.getAuthorityHints(),
+                    trustAnchorId,
+                    openIdFederationGeneralConfig,
+                    visitedNodes,
+                    0,
+                    Instant.now()
+            );
+
+            if (chainTokens == null || chainTokens.isEmpty()) {
+                return null;
+            }
+
+            // Prepend own Entity Configuration as index 0 per OpenID Federation §4
+            chainTokens.add(0, myConfig);
+            return JsonSerialization.writeValueAsString(chainTokens);
+        } catch (Exception e) {
+            logger.warn("Failed to build or serialize own trust chain for Trust Anchor: " + trustAnchorId, e);
+            return null;
+        }
+    }
+
+    private List<String> resolveOwnTrustChainRecursive(String currentToken,
+                                                       EntityStatement currentEs,
+                                                       List<String> authorityHints,
+                                                       String targetTrustAnchor,
+                                                       OpenIdFederationGeneralConfig openIdFederationGeneralConfig,
+                                                       Set<String> visitedNodes,
+                                                       int depth,
+                                                       Instant startTime) {
+        if (depth > openIdFederationGeneralConfig.getMaxHops()) {
+            logger.warn("Max trust chain depth exceeded while resolving own trust chain to " + targetTrustAnchor);
+            return null;
+        }
+
+        if (authorityHints == null || authorityHints.isEmpty()) {
+            return null;
+        }
+
+        for (String authHint : authorityHints.stream().limit(openIdFederationGeneralConfig.getMaxAuthorityHints()).toList()) {
+            if (Duration.between(startTime, Instant.now()).toSeconds() > openIdFederationGeneralConfig.getTotalTimeout()) {
+                logger.warn("Total timeout exceeded while resolving own trust chain to " + targetTrustAnchor);
+                return null;
+            }
+
+            if ((visitedNodes.contains(authHint) && !targetTrustAnchor.equals(authHint)) || !isValidUrl(authHint)) {
+                continue;
+            }
+
+            Set<String> branchVisited = new HashSet<>(visitedNodes);
+            branchVisited.add(authHint);
+
+            try {
+                SuperiorHop hop = resolveSuperiorStep(currentToken, currentEs, authHint, openIdFederationGeneralConfig);
+                branchVisited.add(hop.subNodeSelfES().getSubject());
+
+                // Check if we reached the target Trust Anchor
+                if (targetTrustAnchor.equals(authHint) && hop.trustAnchorConfig() != null) {
+                    List<String> result = new ArrayList<>();
+                    // OpenID Federation §4 order above leaf: Subordinate Statement, then TA Entity Configuration
+                    result.add(hop.encodedSubNodeSubordinate());
+                    result.add(hop.encodedSubNodeSelf());
+                    return result;
+                }
+
+                // If we hit a different Trust Anchor or a dead-end intermediate, skip this branch
+                if (hop.trustAnchorConfig() != null) {
+                    continue;
+                }
+
+                List<String> subResult = resolveOwnTrustChainRecursive(
+                        hop.encodedSubNodeSelf(),
+                        hop.subNodeSelfES(),
+                        hop.subNodeSelfES().getAuthorityHints(),
+                        targetTrustAnchor,
+                        openIdFederationGeneralConfig,
+                        branchVisited,
+                        depth + 1,
+                        startTime
+                );
+
+                if (subResult != null) {
+                    subResult.add(0, hop.encodedSubNodeSubordinate());
+                    return subResult;
+                }
+            } catch (Exception ex) {
+                logger.debugf("Branch via authority hint %s failed while resolving own trust chain: %s", authHint, ex.getMessage());
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Common hop resolution and cryptographic validation shared by subTrustChains and getOwnTrustChains.
+     */
+    private SuperiorHop resolveSuperiorStep(String childToken, EntityStatement childEs, String authHint,
+                                            OpenIdFederationGeneralConfig openIdFederationGeneralConfig) throws Exception {
+        String encodedSubNodeSelf = OpenIdFederationUtils.getSelfSignedToken(authHint, session);
+        OpenIdFederationConfig trustAnchorConfig = openIdFederationGeneralConfig.getOpenIdFederationList().stream()
+                .filter(x -> authHint.equals(x.getTrustAnchor()))
+                .findAny()
+                .orElse(null);
+
+        EntityStatement subNodeSelfES = trustAnchorConfig != null
+                ? parseAndValidateTrustAnchorEntityConfiguration(trustAnchorConfig, encodedSubNodeSelf)
+                : parseAndValidateSelfSigned(encodedSubNodeSelf);
+
+        if (!validateEntityStatementFields(subNodeSelfES, authHint, authHint)) {
+            throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "Trust chain is not valid", Response.Status.BAD_REQUEST);
+        }
+        logger.debugf("EntityStatement of %s about %s. AuthHints: %s",
+                subNodeSelfES.getIssuer(), subNodeSelfES.getSubject(), subNodeSelfES.getAuthorityHints());
+
+        if (subNodeSelfES.getMetadata() == null || subNodeSelfES.getMetadata().getFederationEntity() == null
+                || subNodeSelfES.getMetadata().getFederationEntity().getFederationFetchEndpoint() == null) {
+            throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "Superior missing federation_fetch_endpoint", Response.Status.BAD_REQUEST);
+        }
+
+        String encodedSubNodeSubordinate = OpenIdFederationUtils.getSubordinateToken(
+                subNodeSelfES.getMetadata().getFederationEntity().getFederationFetchEndpoint(),
+                childEs.getSubject(), session);
+        EntityStatement subNodeSubordinateES = parseAndValidateSelfSigned(
+                encodedSubNodeSubordinate, EntityStatement.class, subNodeSelfES.getJwks(), "entity-statement+jwt");
+
+        // Verify the child's token with the keys attested by the superior in subNodeSubordinateES
+        if (childToken != null) {
+            try {
+                parseAndValidateSelfSigned(childToken, EntityStatement.class, subNodeSubordinateES.getJwks(), "entity-statement+jwt");
+            } catch (Exception e) {
+                throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN,
+                        "Child token fails verification against superior's attested JWKS", Response.Status.BAD_REQUEST);
+            }
+        }
+
+        logger.debugf("EntityStatement of %s about %s. AuthHints: %s",
+                subNodeSubordinateES.getIssuer(), subNodeSubordinateES.getSubject(), subNodeSubordinateES.getAuthorityHints());
+
+        return new SuperiorHop(encodedSubNodeSelf, subNodeSelfES, encodedSubNodeSubordinate, subNodeSubordinateES, trustAnchorConfig);
     }
 
     public <T extends EntityStatement> T parseAndValidateSelfSigned(String token, Class<T> clazz, JSONWebKeySet publicKey, String headerType) throws IOException, JWSInputException, VerificationException {
@@ -448,7 +590,12 @@ public class OpenIdFederationTrustChainProcessor implements TrustChainProcessor 
 
     @Override
     public IdentityProviderModel updateIdP(IdentityProviderModel model, RealmModel realm, UriInfo frontendUriInfo, UriInfo backendUriInfo) throws Exception {
-        model = rPexcplicitRegistration(model.getConfig().get(OIDCIdentityProviderConfig.ISSUER), model, realm, frontendUriInfo, backendUriInfo);
+        if (!isValidUrl(model.getConfig().get(OIDCIdentityProviderConfig.ISSUER))) {
+            throw new ErrorResponseException(Errors.INVALID_ISSUER, "No valid issuer", Response.Status.BAD_REQUEST);
+        }
+        model = OpenIdFederationExplicitIdentityProviderFactory.PROVIDER_ID.equals(model.getProviderId()) ?
+                rPexcplicitRegistration(model.getConfig().get(OIDCIdentityProviderConfig.ISSUER), model, realm, frontendUriInfo, backendUriInfo) :
+                rPAutomaticRegistration(model.getConfig().get(OIDCIdentityProviderConfig.ISSUER), model, realm, frontendUriInfo);
         TimerProvider timer = session.getProvider(TimerProvider.class);
         OpenIdFederationIdPExpirationTask task = new OpenIdFederationIdPExpirationTask(model.getAlias(), realm.getId());
         long expiration = Long.valueOf(model.getConfig().get(OIDCConfigAttributes.EXPIRATION_TIME)) * 1000 - Time.currentTimeMillis();
@@ -459,13 +606,11 @@ public class OpenIdFederationTrustChainProcessor implements TrustChainProcessor 
 
     @Override
     public IdentityProviderModel rPexcplicitRegistration(String opIssuer, IdentityProviderModel model, RealmModel realm, UriInfo frontendUriInfo, UriInfo backendUriInfo) throws Exception {
-        if (!isValidUrl(opIssuer)) {
-            throw new ErrorResponseException(Errors.INVALID_ISSUER, "No valid issuer", Response.Status.BAD_REQUEST);
-        }
         OpenIdFederationGeneralConfig federationGeneralConfig = realm.getOpenIdFederationGeneralConfig();
         String opToken = OpenIdFederationUtils.getSelfSignedToken(opIssuer, session);
         EntityStatement opStatement = parseAndValidateSelfSigned(opToken);
-        if (!validateEntityStatementFields(opStatement, opIssuer, opIssuer) || opStatement.getMetadata().getOpenIdProviderMetadata() == null || !opStatement.getMetadata().getOpenIdProviderMetadata().getClientRegistrationTypesSupported().contains("explicit") || opStatement.getMetadata().getOpenIdProviderMetadata().getFederationRegistrationEndpoint() == null) {
+        if (!validateEntityStatementFields(opStatement, opIssuer, opIssuer) || opStatement.getMetadata().getOpenIdProviderMetadata() == null
+                || !opStatement.getMetadata().getOpenIdProviderMetadata().getClientRegistrationTypesSupported().contains("explicit") || opStatement.getMetadata().getOpenIdProviderMetadata().getFederationRegistrationEndpoint() == null) {
             throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "No valid OP Entity Statement", Response.Status.BAD_REQUEST);
         }
         logger.info("Starting validating trust chain for issuer: " + opStatement.getIssuer() + " with explicit registration as RP for realm: " + realm.getName());
@@ -506,6 +651,31 @@ public class OpenIdFederationTrustChainProcessor implements TrustChainProcessor 
         }
         model.getConfig().put(IdentityProviderModel.LAST_REFRESH_TIME, String.valueOf(Instant.now().toEpochMilli()));
         return model.getInternalId() == null ? OpenIdFederationUtils.convertEntityStatementToIdp(model, realm, statementResponse, new HashMap<>(federationConfig.getIdpConfiguration())) : OpenIdFederationUtils.updateIdPFromEntityStatement(model, statementResponse);
+    }
+
+    @Override
+    public IdentityProviderModel rPAutomaticRegistration(String opIssuer, IdentityProviderModel model, RealmModel realm, UriInfo frontendUriInfo) throws Exception {
+        String opToken = OpenIdFederationUtils.getSelfSignedToken(opIssuer, session);
+        EntityStatement opStatement = parseAndValidateSelfSigned(opToken);
+        if (!validateEntityStatementFields(opStatement, opIssuer, opIssuer) || opStatement.getMetadata().getOpenIdProviderMetadata() == null
+                || !opStatement.getMetadata().getOpenIdProviderMetadata().getClientRegistrationTypesSupported().contains("automatic")) {
+            throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "No valid OP Entity Statement", Response.Status.BAD_REQUEST);
+        }
+        OpenIdFederationGeneralConfig federationGeneralConfig = realm.getOpenIdFederationGeneralConfig();
+        logger.info("Starting validating trust chain for issuer: " + opStatement.getIssuer() + " with automatic registration as RP for realm: " + realm.getName());
+        TrustChainResolution opTrustChainResolution = constructTrustChains(opToken, opStatement, federationGeneralConfig, false);
+        if (opTrustChainResolution == null) {
+            throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "No common trust chain found for OP to selected Trust Anchor", Response.Status.BAD_REQUEST);
+        }
+        OpenIdFederationConfig federationConfig = federationGeneralConfig.getOpenIdFederationList().stream().filter(x -> opTrustChainResolution.getTrustAnchorId().equals(x.getTrustAnchor())).findAny().orElseThrow(() -> new NotFoundException("Trust anchor does not exist"));
+        // Resolve Keycloak's own RP Trust Chain to the same Trust Anchor (used in JAR trust_chain header).
+        EntityStatement rpStatement = new OpenIdFederationWellKnownProvider(session, null).getEntityStatement();
+        String ownTrustChainJson = getOwnTrustChains(rpStatement, opTrustChainResolution.getTrustAnchorId(), federationGeneralConfig);
+        if (ownTrustChainJson == null) {
+            throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "No common own trust chain found for selected Trust Anchor", Response.Status.BAD_REQUEST);
+        }
+
+        return OpenIdFederationUtils.createAutomaticIdentityProvider(model, realm, frontendUriInfo, session.tokens().signatureAlgorithm(TokenCategory.ENTITY_STATEMENT), federationConfig.getIdpConfiguration(), opTrustChainResolution, ownTrustChainJson);
     }
 
     private void metadataFromFederation(RPMetadata rPMetadata, Map<String, String> federationConfig) {
