@@ -24,11 +24,16 @@ import java.util.Map;
 
 import jakarta.ws.rs.core.Response;
 
+import org.keycloak.protocol.ProtocolMapperUtils;
 import org.keycloak.protocol.oidc.OIDCLoginProtocol;
 import org.keycloak.protocol.oidc.mappers.AudienceProtocolMapper;
 import org.keycloak.protocol.oidc.mappers.OIDCAttributeMapperHelper;
 import org.keycloak.protocol.oidc.mappers.SHA256PairwiseSubMapper;
+import org.keycloak.protocol.oidc.mappers.UserAttributeMapper;
+import org.keycloak.protocol.oidc.mappers.UserPropertyMapper;
+import org.keycloak.provider.ProviderConfigProperty;
 import org.keycloak.representations.idm.ProtocolMapperRepresentation;
+import org.keycloak.representations.idm.UserRepresentation;
 import org.keycloak.representations.oidc.TokenMetadataRepresentation;
 import org.keycloak.testframework.annotations.InjectClient;
 import org.keycloak.testframework.annotations.InjectRealm;
@@ -75,6 +80,12 @@ public class ServiceAccountAdvancedScenariosTest {
     @InjectClient(ref = PairwiseServiceAccountClientConfig.CLIENT_ID, config = PairwiseServiceAccountClientConfig.class)
     ManagedClient pairwiseServiceAccountClient;
 
+    @InjectClient(ref = UsernameSubServiceAccountClientConfig.CLIENT_ID, config = UsernameSubServiceAccountClientConfig.class)
+    ManagedClient usernameSubServiceAccountClient;
+
+    @InjectClient(ref = VoPersonIdSubServiceAccountClientConfig.CLIENT_ID, config = VoPersonIdSubServiceAccountClientConfig.class)
+    ManagedClient voPersonIdSubServiceAccountClient;
+
     // -------------------------------------------------------------------------
     // Tests
     // -------------------------------------------------------------------------
@@ -119,6 +130,66 @@ public class ServiceAccountAdvancedScenariosTest {
                         .serviceAccountsEnabled(true)
                         .redirectUris(PairwiseServiceAccountClientConfig.REDIRECT_URI)
                         .protocolMappers(List.of(SHA256PairwiseSubMapper.createPairwiseMapper(null, null)))
+        );
+    }
+
+    /**
+     * Verify that when a {@link UserPropertyMapper} maps {@code username} to both
+     * {@code sub} and {@code preferred_username}, token issuance populates both
+     * claims with the service-account username and introspection returns {@code active: true}.
+     */
+    @Test
+    public void usernameInSubAndPreferredUsernameIntrospectionSucceeds() throws IOException {
+        String clientId = usernameSubServiceAccountClient.getClientId();
+        String clientSecret = usernameSubServiceAccountClient.getSecret();
+        String expectedUsername = "service-account-" + clientId;
+
+        AccessTokenResponse tokenResponse = oauth.client(clientId, clientSecret)
+                .doClientCredentialsGrantAccessTokenRequest();
+        assertTrue(tokenResponse.isSuccess(),
+                "client-credentials grant should succeed; error=" + tokenResponse.getError()
+                        + " description=" + tokenResponse.getErrorDescription());
+        String accessToken = tokenResponse.getAccessToken();
+        assertNotNull(accessToken, "access token must not be null");
+
+        IntrospectionResponse introspection = oauth.doIntrospectionAccessTokenRequest(accessToken);
+        assertTrue(introspection.isSuccess(), "introspection request should succeed");
+        TokenMetadataRepresentation metadata = introspection.asTokenMetadata();
+        assertTrue(metadata.isActive(), "token with username mapped to sub should be active");
+        assertEquals(expectedUsername, metadata.getSubject(),
+                "sub should equal service-account username");
+        assertEquals(expectedUsername, metadata.getPreferredUsername(),
+                "preferred_username should equal service-account username");
+    }
+
+    /**
+     * Verify that when a {@link UserAttributeMapper} maps {@code voPersonID} to {@code sub}
+     * and {@link UserPropertyMapper} maps {@code username} to {@code preferred_username}:
+     * <ol>
+     *   <li>Introspection succeeds while the service-account user carries that {@code voPersonID}.</li>
+     *   <li>After the client is deleted and recreated with the same {@code client_id}, the old token
+     *       becomes inactive at the introspection endpoint.</li>
+     * </ol>
+     */
+    @Test
+    public void voPersonIdInSubAndPreferredUsernameInvalidAfterClientRecreated() throws IOException {
+        String clientId = voPersonIdSubServiceAccountClient.getClientId();
+        String voPersonIdValue = "vo-person-12345@egi.eu";
+
+        UserRepresentation serviceAccountUser = voPersonIdSubServiceAccountClient.admin().getServiceAccountUser();
+        serviceAccountUser.singleAttribute("voPersonID", voPersonIdValue);
+        realm.admin().users().get(serviceAccountUser.getId()).update(serviceAccountUser);
+
+        assertTokenInvalidAfterClientRecreated(
+                voPersonIdSubServiceAccountClient,
+                ClientConfigBuilder.create()
+                        .clientId(clientId)
+                        .secret(voPersonIdSubServiceAccountClient.getSecret())
+                        .serviceAccountsEnabled(true)
+                        .protocolMappers(List.of(
+                                VoPersonIdSubServiceAccountClientConfig.createUserAttributeMapper("voPersonID-sub", "voPersonID", "sub"),
+                                VoPersonIdSubServiceAccountClientConfig.createUserPropertyMapper("username-preferred", "username", "preferred_username")
+                        ))
         );
     }
 
@@ -255,8 +326,6 @@ public class ServiceAccountAdvancedScenariosTest {
             config.put(OIDCAttributeMapperHelper.INCLUDE_IN_ACCESS_TOKEN, "true");
             audienceMapper.setConfig(config);
 
-            // null sectorIdentifierUri → pairwise validator falls back to checking the
-            // redirect URI set below (single host satisfies the constraint).
             ProtocolMapperRepresentation pairwiseMapper =
                     SHA256PairwiseSubMapper.createPairwiseMapper(null, null);
 
@@ -266,6 +335,113 @@ public class ServiceAccountAdvancedScenariosTest {
                     .serviceAccountsEnabled(true)
                     .redirectUris(REDIRECT_URI)
                     .protocolMappers(List.of(audienceMapper, pairwiseMapper));
+        }
+    }
+
+    /**
+     * Client configuration mapping {@code username} into both {@code sub}
+     * and {@code preferred_username}.
+     */
+    public static class UsernameSubServiceAccountClientConfig implements ClientConfig {
+
+        private static final String CLIENT_ID = "username-sub-service-account-client";
+        private static final String CLIENT_SECRET = "username-sub-service-account-secret";
+
+        @Override
+        public ClientConfigBuilder configure(ClientConfigBuilder client) {
+            ProtocolMapperRepresentation audienceMapper = new ProtocolMapperRepresentation();
+            audienceMapper.setName("audience-" + CLIENT_ID);
+            audienceMapper.setProtocol(OIDCLoginProtocol.LOGIN_PROTOCOL);
+            audienceMapper.setProtocolMapper(AudienceProtocolMapper.PROVIDER_ID);
+
+            Map<String, String> config = new HashMap<>();
+            config.put(AudienceProtocolMapper.INCLUDED_CUSTOM_AUDIENCE, CLIENT_ID);
+            config.put(OIDCAttributeMapperHelper.INCLUDE_IN_ACCESS_TOKEN, "true");
+            audienceMapper.setConfig(config);
+
+            return client
+                    .clientId(CLIENT_ID)
+                    .secret(CLIENT_SECRET)
+                    .serviceAccountsEnabled(true)
+                    .protocolMappers(List.of(
+                            audienceMapper,
+                            createUserPropertyMapper("username-sub", "username", "sub"),
+                            createUserPropertyMapper("username-preferred", "username", "preferred_username")
+                    ));
+        }
+
+        private static ProtocolMapperRepresentation createUserPropertyMapper(String name, String propertyName, String claimName) {
+            ProtocolMapperRepresentation mapper = new ProtocolMapperRepresentation();
+            mapper.setName(name);
+            mapper.setProtocol(OIDCLoginProtocol.LOGIN_PROTOCOL);
+            mapper.setProtocolMapper(UserPropertyMapper.PROVIDER_ID);
+
+            Map<String, String> config = new HashMap<>();
+            config.put(ProtocolMapperUtils.USER_ATTRIBUTE, propertyName);
+            config.put(OIDCAttributeMapperHelper.TOKEN_CLAIM_NAME, claimName);
+            config.put(OIDCAttributeMapperHelper.JSON_TYPE, ProviderConfigProperty.STRING_TYPE);
+            config.put(OIDCAttributeMapperHelper.INCLUDE_IN_ACCESS_TOKEN, "true");
+            mapper.setConfig(config);
+            return mapper;
+        }
+    }
+
+    public static class VoPersonIdSubServiceAccountClientConfig implements ClientConfig {
+
+        private static final String CLIENT_ID = "vopersonid-sub-service-account-client";
+        private static final String CLIENT_SECRET = "vopersonid-sub-service-account-secret";
+
+        @Override
+        public ClientConfigBuilder configure(ClientConfigBuilder client) {
+            ProtocolMapperRepresentation audienceMapper = new ProtocolMapperRepresentation();
+            audienceMapper.setName("audience-" + CLIENT_ID);
+            audienceMapper.setProtocol(OIDCLoginProtocol.LOGIN_PROTOCOL);
+            audienceMapper.setProtocolMapper(AudienceProtocolMapper.PROVIDER_ID);
+
+            Map<String, String> config = new HashMap<>();
+            config.put(AudienceProtocolMapper.INCLUDED_CUSTOM_AUDIENCE, CLIENT_ID);
+            config.put(OIDCAttributeMapperHelper.INCLUDE_IN_ACCESS_TOKEN, "true");
+            audienceMapper.setConfig(config);
+
+            return client
+                    .clientId(CLIENT_ID)
+                    .secret(CLIENT_SECRET)
+                    .serviceAccountsEnabled(true)
+                    .protocolMappers(List.of(
+                            audienceMapper,
+                            createUserAttributeMapper("voPersonID-sub", "voPersonID", "sub"),
+                            createUserPropertyMapper("username-preferred", "username", "preferred_username")
+                    ));
+        }
+
+        public static ProtocolMapperRepresentation createUserAttributeMapper(String name, String attributeName, String claimName) {
+            ProtocolMapperRepresentation mapper = new ProtocolMapperRepresentation();
+            mapper.setName(name);
+            mapper.setProtocol(OIDCLoginProtocol.LOGIN_PROTOCOL);
+            mapper.setProtocolMapper(UserAttributeMapper.PROVIDER_ID);
+
+            Map<String, String> config = new HashMap<>();
+            config.put(ProtocolMapperUtils.USER_ATTRIBUTE, attributeName);
+            config.put(OIDCAttributeMapperHelper.TOKEN_CLAIM_NAME, claimName);
+            config.put(OIDCAttributeMapperHelper.JSON_TYPE, ProviderConfigProperty.STRING_TYPE);
+            config.put(OIDCAttributeMapperHelper.INCLUDE_IN_ACCESS_TOKEN, "true");
+            mapper.setConfig(config);
+            return mapper;
+        }
+
+        public static ProtocolMapperRepresentation createUserPropertyMapper(String name, String propertyName, String claimName) {
+            ProtocolMapperRepresentation mapper = new ProtocolMapperRepresentation();
+            mapper.setName(name);
+            mapper.setProtocol(OIDCLoginProtocol.LOGIN_PROTOCOL);
+            mapper.setProtocolMapper(UserPropertyMapper.PROVIDER_ID);
+
+            Map<String, String> config = new HashMap<>();
+            config.put(ProtocolMapperUtils.USER_ATTRIBUTE, propertyName);
+            config.put(OIDCAttributeMapperHelper.TOKEN_CLAIM_NAME, claimName);
+            config.put(OIDCAttributeMapperHelper.JSON_TYPE, ProviderConfigProperty.STRING_TYPE);
+            config.put(OIDCAttributeMapperHelper.INCLUDE_IN_ACCESS_TOKEN, "true");
+            mapper.setConfig(config);
+            return mapper;
         }
     }
 }
