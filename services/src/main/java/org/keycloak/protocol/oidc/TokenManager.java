@@ -20,6 +20,7 @@ package org.keycloak.protocol.oidc;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -97,6 +98,8 @@ import org.keycloak.models.UserModel;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.light.LightweightUserAdapter;
 import org.keycloak.models.utils.KeycloakModelUtils;
+import org.keycloak.models.utils.ModelToRepresentation;
+import org.keycloak.models.utils.RepresentationToModel;
 import org.keycloak.models.utils.RoleUtils;
 import org.keycloak.models.utils.SessionExpirationUtils;
 import org.keycloak.organization.OrganizationProvider;
@@ -109,15 +112,20 @@ import org.keycloak.protocol.ProtocolMapper;
 import org.keycloak.protocol.ProtocolMapperUtils;
 import org.keycloak.protocol.oidc.encode.AccessTokenContext;
 import org.keycloak.protocol.oidc.encode.TokenContextEncoderProvider;
+import org.keycloak.protocol.oidc.mappers.AbstractPairwiseSubMapper;
 import org.keycloak.protocol.oidc.mappers.OIDCAccessTokenMapper;
 import org.keycloak.protocol.oidc.mappers.OIDCAccessTokenResponseMapper;
+import org.keycloak.protocol.oidc.mappers.OIDCAttributeMapperHelper;
 import org.keycloak.protocol.oidc.mappers.OIDCIDTokenMapper;
 import org.keycloak.protocol.oidc.mappers.TokenIntrospectionTokenMapper;
+import org.keycloak.protocol.oidc.mappers.UserAttributeMapper;
 import org.keycloak.protocol.oidc.mappers.UserInfoTokenMapper;
+import org.keycloak.protocol.oidc.mappers.UserPropertyMapper;
 import org.keycloak.protocol.oidc.token.TokenPostProcessor;
 import org.keycloak.protocol.oidc.token.TokenPostProcessorContext;
 import org.keycloak.protocol.oidc.utils.OAuth2Code;
 import org.keycloak.protocol.oidc.utils.OIDCResponseType;
+import org.keycloak.protocol.oidc.utils.PairwiseSubMapperUtils;
 import org.keycloak.rar.AuthorizationDetails;
 import org.keycloak.rar.AuthorizationRequestContext;
 import org.keycloak.representations.AccessToken;
@@ -128,6 +136,7 @@ import org.keycloak.representations.JsonWebToken;
 import org.keycloak.representations.LogoutToken;
 import org.keycloak.representations.RefreshToken;
 import org.keycloak.representations.dpop.DPoP;
+import org.keycloak.representations.idm.ProtocolMapperRepresentation;
 import org.keycloak.services.ErrorResponseException;
 import org.keycloak.services.Urls;
 import org.keycloak.services.managers.AuthenticationManager;
@@ -151,7 +160,6 @@ import org.jboss.logging.Logger;
 import static org.keycloak.OAuth2Constants.ORGANIZATION;
 import static org.keycloak.models.Constants.AUTHORIZATION_DETAILS_RESPONSE;
 import static org.keycloak.models.light.LightweightUserAdapter.isLightweightUser;
-import static org.keycloak.protocol.oidc.utils.PairwiseSubMapperUtils.isPairwiseSubjectMatching;
 import static org.keycloak.representations.IDToken.NONCE;
 
 /**
@@ -363,7 +371,7 @@ public class TokenManager {
                 return null;
             }
 
-            if (isPairwiseSubjectMatching(session, realm, user, token)) {
+            if (isSubjectMatching(session, realm, user, token)) {
                 return user;
             } else {
                 logger.warnf("User '%s' found, but not matching with the 'sub' from the token computed for the client '%s'", user.getUsername(), token.getIssuedFor());
@@ -374,6 +382,83 @@ public class TokenManager {
         return null;
     }
 
+    /**
+     *  Method returns true if "sub" computed from the userId by the pairwise mapper of referenced client matches with the "sub" claim from the token
+     * or if PropertyMapper or AttributeMapper is used to map "sub" claim and the value of the "sub" claim from the token matches with the value computed from the userId by the mapper
+     */
+    private static boolean isSubjectMatching(KeycloakSession session, RealmModel realm, UserModel user, JsonWebToken token) {
+        ClientModel client = realm.getClientByClientId(token.getIssuedFor());
+        if (client == null || !client.isEnabled()) {
+            return false;
+        }
+
+        // 1. Check Pairwise Subject Identifier mappers (existing logic)
+        List<ProtocolMapperRepresentation> foundPairwiseMappers = PairwiseSubMapperUtils.getPairwiseSubMappers(ModelToRepresentation.toRepresentation(client, session));
+        Map.Entry<ProtocolMapperModel, AbstractPairwiseSubMapper> tuple = foundPairwiseMappers.stream()
+                .map(RepresentationToModel::toModel)
+                .map(mapperModel -> {
+                    ProtocolMapper mapper = (ProtocolMapper) session.getKeycloakSessionFactory().getProviderFactory(ProtocolMapper.class, mapperModel.getProtocolMapper());
+                    if (!(mapper instanceof AbstractPairwiseSubMapper)) {
+                        return null;
+                    } else {
+                        return new AbstractMap.SimpleEntry<>(mapperModel, (AbstractPairwiseSubMapper) mapper);
+                    }
+                })
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+
+        if (tuple != null) {
+            return token.getSubject().equals(tuple.getValue().generateSub( tuple.getKey(), client, user));
+        }
+
+        // 2. Check UserPropertyMapper or UserAttributeMapper mapped to "sub" across client and its scopes
+        Stream<ProtocolMapperModel> effectiveMappers = Stream.concat(
+                client.getProtocolMappersStream(),
+                Stream.concat(
+                        client.getClientScopes(true).values().stream(),
+                        client.getClientScopes(false).values().stream()
+                ).flatMap(ClientScopeModel::getProtocolMappersStream)
+        );
+
+        ProtocolMapperModel customSubMapper = effectiveMappers
+                .filter(m -> !"false".equalsIgnoreCase(m.getConfig().get(OIDCAttributeMapperHelper.INCLUDE_IN_ACCESS_TOKEN))
+                    && (UserPropertyMapper.PROVIDER_ID.equals(m.getProtocolMapper())
+                || UserAttributeMapper.PROVIDER_ID.equals(m.getProtocolMapper())))
+            .filter(m -> "sub".equals(m.getConfig().get(OIDCAttributeMapperHelper.TOKEN_CLAIM_NAME)))
+                .findFirst()
+                .orElse(null);
+
+        if (customSubMapper != null) {
+            String expectedSub = resolveCustomSubValue(customSubMapper, user);
+            return expectedSub != null && expectedSub.equals(token.getSubject());
+        }
+
+        return false;
+    }
+
+    private static String resolveCustomSubValue(ProtocolMapperModel mapperModel, UserModel user) {
+        if (UserPropertyMapper.PROVIDER_ID.equals(mapperModel.getProtocolMapper())) {
+            String propertyName = mapperModel.getConfig().get(ProtocolMapperUtils.USER_ATTRIBUTE);
+            if (propertyName == null) {
+                return null;
+            }
+            switch (propertyName.toLowerCase()) {
+                case "username":
+                    return user.getUsername();
+                case "email":
+                    return user.getEmail();
+                case "id":
+                    return user.getId();
+                default:
+                    return null;
+            }
+        } else if (UserAttributeMapper.PROVIDER_ID.equals(mapperModel.getProtocolMapper())) {
+            String attributeName = mapperModel.getConfig().get(ProtocolMapperUtils.USER_ATTRIBUTE);
+            return attributeName != null ? user.getFirstAttribute(attributeName) : null;
+        }
+        return null;
+    }
 
     public AccessTokenResponseBuilder refreshAccessToken(KeycloakSession session, UriInfo uriInfo, ClientConnection connection, RealmModel realm, ClientModel authorizedClient,
                                             String encodedRefreshToken, EventBuilder event, HttpHeaders headers, HttpRequest request, String scopeParameter, List<String> resourceParameters) throws OAuthErrorException {

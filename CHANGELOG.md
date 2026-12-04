@@ -15,10 +15,14 @@ Our Keycloak version is working well with PostgreSQL database. For using other S
 ### Added
 - Add support for optional tos_uri in RP entity metadata
 
+### Changed
+-  Stateless token check with preferred_username returns true if "sub" computed from the userId by the pairwise mapper of referenced client matches with the "sub" claim from the token or if PropertyMapper or AttributeMapper is used to map "sub" claim and the value of the "sub" claim from the token matches with the value computed from the mapper.
+
 ### Fixed
 - OpenID Federation : expiration time is the expiration time of the Trust Chain
 - Correct .well-known/openid-federation endpoint headers
 - Allow clearing the OpenID Federation Terms of Service URI
+- OpenIDFederation automatic registration bug fix
 
 ## [26.6.6-1.4] -2026-11-19
 

@@ -86,7 +86,7 @@ public class JWTClientAuthenticator extends AbstractClientAuthenticator {
 
             if (!validator.validate()) {
                 ClientModel client = clientAssertionState.getClient();
-                if (OIDCConfigAttributes.OPENID_FEDERATION_AUTOMATIC.equals(
+                if (client != null && OIDCConfigAttributes.OPENID_FEDERATION_AUTOMATIC.equals(
                         client.getAttribute(OIDCConfigAttributes.OPENID_FEDERATION_REGISTRATION))) {
                     client.setEnabled(false);
                     client.updateClient();
