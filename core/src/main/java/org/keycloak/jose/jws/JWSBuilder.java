@@ -23,7 +23,9 @@ import java.security.PrivateKey;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import javax.crypto.SecretKey;
 
@@ -47,10 +49,19 @@ public class JWSBuilder {
     protected JWK jwk;
     protected List<String> x5c;
     protected String contentType;
+    protected Map<String, Object> otherClaims = new HashMap<>();
     protected byte[] contentBytes;
 
     public JWSBuilder type(String type) {
         this.type = type;
+        return this;
+    }
+
+    /**
+     * Adds a custom JWS header parameter (for example OpenID Federation {@code trust_chain}).
+     */
+    public JWSBuilder headerClaim(String name, Object value) {
+        this.otherClaims.put(name, value);
         return this;
     }
 
@@ -93,6 +104,9 @@ public class JWSBuilder {
         this.jwk = header.getKey();
         this.x5c = header.getX5c();
         this.contentType = header.getContentType();
+        if (header.getOtherClaims() != null) {
+            this.otherClaims.putAll(header.getOtherClaims());
+        }
         return this;
     }
 
@@ -143,6 +157,16 @@ public class JWSBuilder {
             }
         }
         if (contentType != null) builder.append(",\"cty\":\"").append(contentType).append("\"");
+        if (otherClaims != null && !otherClaims.isEmpty()) {
+            for (Map.Entry<String, Object> entry : otherClaims.entrySet()) {
+                try {
+                    builder.append(",\"").append(entry.getKey()).append("\":")
+                            .append(JsonSerialization.mapper.writeValueAsString(entry.getValue()));
+                } catch (JsonProcessingException e) {
+                    throw new RuntimeException(e);
+                }
+            }
+        }
         builder.append("}");
         return Base64Url.encode(builder.toString().getBytes(StandardCharsets.UTF_8));
     }

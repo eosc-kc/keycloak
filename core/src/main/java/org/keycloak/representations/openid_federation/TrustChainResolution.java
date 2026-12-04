@@ -6,6 +6,13 @@ import java.util.List;
 public class TrustChainResolution {
     private List<EntityStatement> parsedChain;
 
+    /**
+     * Encoded Entity Statement JWTs forming the Trust Chain as defined in OpenID Federation §4:
+     * Leaf Entity Configuration, Subordinate Statement(s), Trust Anchor Entity Configuration.
+     * Suitable for the {@code trust_chain} JWS header parameter.
+     */
+    private List<String> encodedTrustChain;
+
     private AbstractMetadataPolicy combinedPolicy;
 
     private String trustAnchorId;
@@ -18,6 +25,7 @@ public class TrustChainResolution {
 
     public TrustChainResolution() {
         parsedChain = new ArrayList<>();
+        encodedTrustChain = new ArrayList<>();
         combinedPolicy = new RPMetadataPolicy();
     }
 
@@ -27,6 +35,14 @@ public class TrustChainResolution {
 
     public void setParsedChain(List<EntityStatement> parsedChain) {
         this.parsedChain = parsedChain;
+    }
+
+    public List<String> getEncodedTrustChain() {
+        return encodedTrustChain;
+    }
+
+    public void setEncodedTrustChain(List<String> encodedTrustChain) {
+        this.encodedTrustChain = encodedTrustChain;
     }
 
     public AbstractMetadataPolicy getCombinedPolicy() {
