@@ -50,7 +50,10 @@ public class OpenIdFederationWellKnownProvider extends OIDCWellKnownProvider {
 
     @Override
     public Object getConfig() {
+        return session.tokens().encodeForOpenIdFederation(getEntityStatement());
+    }
 
+    public EntityStatement getEntityStatement() {
         RealmModel realm = session.getContext().getRealm();
         OpenIdFederationGeneralConfig openIdFederationConfig = realm.getOpenIdFederationGeneralConfig();
 
@@ -62,12 +65,12 @@ public class OpenIdFederationWellKnownProvider extends OIDCWellKnownProvider {
         Metadata metadata = new Metadata();
         CommonMetadata common = OpenIdFederationUtils.commonMetadata(openIdFederationConfig);
         // Get registration types from general config
-        Set<ClientRegistrationTypeEnum> opRegistrationTypes = openIdFederationConfig.getOpClientRegistrationTypesSupported() != null ? 
-            new java.util.HashSet<>(openIdFederationConfig.getOpClientRegistrationTypesSupported()) : 
-            Set.of();
-        Set<ClientRegistrationTypeEnum> rpRegistrationTypes = openIdFederationConfig.getRpClientRegistrationTypesSupported() != null ? 
-            new java.util.HashSet<>(openIdFederationConfig.getRpClientRegistrationTypesSupported()) : 
-            Set.of();
+        Set<ClientRegistrationTypeEnum> opRegistrationTypes = openIdFederationConfig.getOpClientRegistrationTypesSupported() != null ?
+                new java.util.HashSet<>(openIdFederationConfig.getOpClientRegistrationTypesSupported()) :
+                Set.of();
+        Set<ClientRegistrationTypeEnum> rpRegistrationTypes = openIdFederationConfig.getRpClientRegistrationTypesSupported() != null ?
+                new java.util.HashSet<>(openIdFederationConfig.getRpClientRegistrationTypesSupported()) :
+                Set.of();
         Set<ClientRegistrationTypeEnum> allRegistrationTypes = new java.util.HashSet<>();
         allRegistrationTypes.addAll(opRegistrationTypes);
         allRegistrationTypes.addAll(rpRegistrationTypes);
@@ -127,8 +130,7 @@ public class OpenIdFederationWellKnownProvider extends OIDCWellKnownProvider {
             }
             entityStatement.setTrustMarks(trustMarksList);
         }
-
-        return session.tokens().encodeForOpenIdFederation(entityStatement);
+        return entityStatement;
     }
 
     private static OpenIdFederationEntity getOpenIdFederationEntity(OpenIdFederationGeneralConfig openIdFederationConfig, CommonMetadata common) {
