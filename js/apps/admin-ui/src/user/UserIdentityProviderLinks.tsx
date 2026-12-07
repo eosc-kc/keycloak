@@ -68,7 +68,7 @@ export const UserIdentityProviderLinks = ({
   };
 
   type WithProviderId = FederatedIdentityRepresentation & {
-    providerId: string;
+    providerId?: string;
   };
 
   const identityProviders = useServerInfo().identityProviders;
@@ -79,12 +79,16 @@ export const UserIdentityProviderLinks = ({
     })) as WithProviderId[];
 
     if (canQueryIDPDetails) {
-      const allProviders = await adminClient.identityProviders.find();
-      for (const element of allFedIds) {
-        element.providerId = allProviders.find(
-          (item) => item.alias === element.identityProvider,
-        )?.providerId!;
-      }
+      await Promise.all(
+        allFedIds.map(async (identity) => {
+          if (!identity.identityProvider) return;
+
+          const provider = await adminClient.identityProviders.findOne({
+            alias: identity.identityProvider,
+          });
+          identity.providerId = provider?.providerId;
+        }),
+      );
     }
 
     return allFedIds;
@@ -135,7 +139,7 @@ export const UserIdentityProviderLinks = ({
   });
 
   const idpLinkRenderer = (idp: WithProviderId) => {
-    if (!canQueryIDPDetails)
+    if (!canQueryIDPDetails || !idp.providerId || !idp.identityProvider)
       return <span>{capitalize(idp.identityProvider)}</span>;
 
     return (
@@ -143,7 +147,7 @@ export const UserIdentityProviderLinks = ({
         to={toIdentityProvider({
           realm,
           providerId: idp.providerId,
-          alias: idp.identityProvider!,
+          alias: idp.identityProvider,
           tab: "settings",
         })}
       >
@@ -152,9 +156,19 @@ export const UserIdentityProviderLinks = ({
     );
   };
 
-  const badgeRenderer1 = (idp: FederatedIdentityRepresentation) => {
+  const badgeRenderer1 = (idp: WithProviderId) => {
+    if (!idp.providerId) {
+      return (
+        <Label color="red">
+          {t("linkedIdentityProviderNotFound", {
+            defaultValue: "Provider not found",
+          })}
+        </Label>
+      );
+    }
+
     const groupName = identityProviders?.find(
-      (provider) => provider["id"] === idp.identityProvider,
+      (provider) => provider["id"] === idp.providerId,
     )?.groupName!;
     return (
       <Label color={groupName === "Social" ? "blue" : "orange"}>
