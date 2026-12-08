@@ -98,20 +98,10 @@ public class OpenIdFederationTrustChainProcessor implements TrustChainProcessor 
      */
     @Override
     public TrustChainResolution constructTrustChains(String leafToken, EntityStatement leafEs, OpenIdFederationGeneralConfig openIdFederationGeneralConfig, boolean forRp) {
-        return constructTrustChains(leafToken, leafEs, openIdFederationGeneralConfig, forRp, null);
-    }
-
-    /**
-     * @param preferredTrustAnchor when non-null, only a chain ending at this Trust Anchor is accepted
-     */
-    public TrustChainResolution constructTrustChains(String leafToken, EntityStatement leafEs, OpenIdFederationGeneralConfig openIdFederationGeneralConfig, boolean forRp, String preferredTrustAnchor) {
         Instant startTime = Instant.now();
         List<TrustChainResolution> trustChainResolutions = subTrustChains(leafToken, leafEs.getSubject(), leafEs, openIdFederationGeneralConfig, new HashSet<>(), forRp, 0);
 
         for (TrustChainResolution trustChainResolution : trustChainResolutions) {
-            if (preferredTrustAnchor != null && !preferredTrustAnchor.equals(trustChainResolution.getTrustAnchorId())) {
-                continue;
-            }
             if (Duration.between(startTime, Instant.now()).toSeconds() > openIdFederationGeneralConfig.getTotalTimeout() ) {
                 throw new ErrorResponseException(Errors.TRUST_CHAIN_RESOLUTION_TIMEOUT, "Trust chain resolution exceeded the configured time limit.", Response.Status.BAD_REQUEST);
             }
@@ -495,7 +485,7 @@ public class OpenIdFederationTrustChainProcessor implements TrustChainProcessor 
         OpenIdFederationGeneralConfig federationGeneralConfig = realm.getOpenIdFederationGeneralConfig();
         OpenIdFederationConfig federationConfig = federationGeneralConfig.getOpenIdFederationList().stream().filter(x -> trustAnchor.equals(x.getTrustAnchor())).findAny().orElseThrow(() -> new NotFoundException("Trust anchor does not exist"));
         logger.info("Starting validating trust chain for issuer: " + opStatement.getIssuer() + " with explicit registration as RP for realm: " + realm.getName());
-        TrustChainResolution trustChainResolution = constructTrustChains(opToken, opStatement, federationGeneralConfig, false, trustAnchor);
+        TrustChainResolution trustChainResolution = constructTrustChains(opToken, opStatement, federationGeneralConfig, false);
         if (trustChainResolution == null) {
             throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "No common trust chain found for OP to selected Trust Anchor", Response.Status.BAD_REQUEST);
         }
@@ -544,7 +534,7 @@ public class OpenIdFederationTrustChainProcessor implements TrustChainProcessor 
         OpenIdFederationGeneralConfig federationGeneralConfig = realm.getOpenIdFederationGeneralConfig();
         OpenIdFederationConfig federationConfig = federationGeneralConfig.getOpenIdFederationList().stream().filter(x -> trustAnchor.equals(x.getTrustAnchor())).findAny().orElseThrow(() -> new NotFoundException("Trust anchor does not exist"));
         logger.info("Starting validating trust chain for issuer: " + opStatement.getIssuer() + " with automatic registration as RP for realm: " + realm.getName());
-        TrustChainResolution opTrustChainResolution = constructTrustChains(opToken, opStatement, federationGeneralConfig, false, trustAnchor);
+        TrustChainResolution opTrustChainResolution = constructTrustChains(opToken, opStatement, federationGeneralConfig, false);
         if (opTrustChainResolution == null) {
             throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "No common trust chain found for OP to selected Trust Anchor", Response.Status.BAD_REQUEST);
         }
@@ -555,7 +545,7 @@ public class OpenIdFederationTrustChainProcessor implements TrustChainProcessor 
         if (rpStatement.getMetadata() == null || rpStatement.getMetadata().getRelyingPartyMetadata() == null) {
             throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "Realm Entity Configuration does not contain openid_relying_party metadata", Response.Status.BAD_REQUEST);
         }
-        TrustChainResolution rpTrustChainResolution = constructTrustChains(rpToken, rpStatement, federationGeneralConfig, true, trustAnchor);
+        TrustChainResolution rpTrustChainResolution = constructTrustChains(rpToken, rpStatement, federationGeneralConfig, true);
         if (rpTrustChainResolution == null) {
             throw new ErrorResponseException(Errors.INVALID_TRUST_CHAIN, "No common trust chain found for RP to selected Trust Anchor", Response.Status.BAD_REQUEST);
         }

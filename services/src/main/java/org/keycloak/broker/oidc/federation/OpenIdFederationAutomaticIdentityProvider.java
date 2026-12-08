@@ -30,7 +30,6 @@ import org.keycloak.representations.openid_federation.TrustChainResolution;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.util.Booleans;
 import org.keycloak.util.TokenUtil;
-import org.keycloak.utils.OpenIdFederationTrustChainProcessor;
 import org.keycloak.utils.OpenIdFederationTrustChainProcessorFactory;
 import org.keycloak.utils.OpenIdFederationUtils;
 import org.keycloak.utils.StringUtil;
@@ -192,12 +191,8 @@ public class OpenIdFederationAutomaticIdentityProvider extends OpenIdFederationE
                 throw new IdentityBrokerException("No valid OP Entity Statement for automatic registration: " + opIssuer);
             }
 
-            TrustChainResolution opResolution;
-            if (trustChainProcessor instanceof OpenIdFederationTrustChainProcessor processor) {
-                opResolution = processor.constructTrustChains(opToken, opStatement, federationGeneralConfig, false, trustAnchor);
-            } else {
-                opResolution = trustChainProcessor.constructTrustChains(opToken, opStatement, federationGeneralConfig, false);
-            }
+            TrustChainResolution opResolution = trustChainProcessor.constructTrustChains(opToken, opStatement, federationGeneralConfig, false);
+
             if (opResolution == null) {
                 throw new IdentityBrokerException("No common trust chain found for OP " + opIssuer + " to Trust Anchor " + trustAnchor);
             }
@@ -244,12 +239,7 @@ public class OpenIdFederationAutomaticIdentityProvider extends OpenIdFederationE
                 throw new IdentityBrokerException("Realm Entity Configuration does not contain openid_relying_party metadata");
             }
 
-            TrustChainResolution rpResolution;
-            if (trustChainProcessor instanceof OpenIdFederationTrustChainProcessor processor) {
-                rpResolution = processor.constructTrustChains(rpToken, rpStatement, federationGeneralConfig, true, trustAnchor);
-            } else {
-                rpResolution = trustChainProcessor.constructTrustChains(rpToken, rpStatement, federationGeneralConfig, true);
-            }
+            TrustChainResolution rpResolution = trustChainProcessor.constructTrustChains(rpToken, rpStatement, federationGeneralConfig, true);
             if (rpResolution == null) {
                 throw new IdentityBrokerException("No common trust chain found for RP to Trust Anchor " + trustAnchor);
             }

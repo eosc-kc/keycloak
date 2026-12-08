@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -167,24 +168,19 @@ public class OpenIdFederationUtils {
         automaticConfig.setClientAssertionSigningAlg(
                 selectClientAssertionSigningAlg(activeAlg, op.getTokenEndpointAuthSigningAlgValuesSupported(), opEntityId));
 
-        if (op.getScopesSupported() != null && !op.getScopesSupported().isEmpty()) {
-            Set<String> realmDefinedScopes = realm.getClientScopesStream()
-                    .map(ClientScopeModel::getName)
+        String configuredDefaultScopes = federationIdPConfig.get(OAuth2IdentityProviderConfig.DEFAULT_SCOPE);
+        if (configuredDefaultScopes == null || configuredDefaultScopes.isEmpty() || op.getScopesSupported() == null || op.getScopesSupported().isEmpty()) {
+            automaticConfig.setDefaultScope(configuredDefaultScopes);
+        } else {
+            Set<String> federationScopes = Arrays.stream(configuredDefaultScopes.split("\\s+"))
+                    .filter(s -> !s.isEmpty())
                     .collect(Collectors.toSet());
             String negotiatedScopes = op.getScopesSupported().stream()
-                    .filter(scope -> "openid".equals(scope) || realmDefinedScopes.contains(scope))
+                    .filter(federationScopes::contains)
                     .collect(Collectors.joining(" "));
-            if (negotiatedScopes.isBlank()) {
-                negotiatedScopes = OAuth2Constants.SCOPE_OPENID;
-            } else if (!negotiatedScopes.contains(OAuth2Constants.SCOPE_OPENID)) {
-                negotiatedScopes = TokenUtil.attachOIDCScope(negotiatedScopes);
-            }
             automaticConfig.setDefaultScope(negotiatedScopes);
-        } else {
-            String defaultScope = federationIdPConfig.get(OAuth2IdentityProviderConfig.DEFAULT_SCOPE);
-            automaticConfig.setDefaultScope(
-                    defaultScope != null ? TokenUtil.attachOIDCScope(defaultScope) : OAuth2Constants.SCOPE_OPENID);
         }
+
         automaticConfig.setTrustAnchorId(opTrustChainResolution.getTrustAnchorId());
         // Immediate superior on the OP path — useful as rediscovery hint; validate() requires a URL value.
         automaticConfig.setAuthorityHints(List.of(opTrustChainResolution.getLeafId()));
