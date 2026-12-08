@@ -10,7 +10,7 @@ Full Keycloak upstream jira issue can be shown if filtered by Fix version.
 
 Our Keycloak version is working well with PostgreSQL database. For using other SQL databases, text field in database need to be evaluated.
 
-## [Unreleased]
+## [26.6.9-1.5] -2026-12-08
 
 ### Added
 - Add support for optional tos_uri in RP entity metadata
