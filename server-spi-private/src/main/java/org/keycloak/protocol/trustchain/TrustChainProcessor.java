@@ -19,7 +19,7 @@ public interface TrustChainProcessor extends Provider {
     void validationRules(EntityStatement statement, boolean checkAudience);
     JSONWebKeySet getKeySet(RealmModel realm);
     IdentityProviderModel updateIdP(IdentityProviderModel model, RealmModel realm, UriInfo frontendUriInfo, UriInfo backendUriInfo) throws Exception;
-    IdentityProviderModel rPexcplicitRegistration(String opIssuer, String trustAnchor, IdentityProviderModel model, RealmModel realm, UriInfo frontendUriInfo, UriInfo backendUriInfo) throws Exception;
+    IdentityProviderModel rPexcplicitRegistration(String opIssuer, IdentityProviderModel model, RealmModel realm, UriInfo frontendUriInfo, UriInfo backendUriInfo) throws Exception;
     boolean isValidUrl(String urlString);
 
 }
