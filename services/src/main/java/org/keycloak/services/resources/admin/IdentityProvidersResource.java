@@ -290,6 +290,7 @@ public class IdentityProvidersResource {
         Organizations.stripOrganizationId(representation);
 
         try {
+            IdentityProviderResource.requireManageRealmForVaultExpressions(auth, representation.getConfig(), null);
             IdentityProviderModel identityProvider = OpenIdFederationExplicitIdentityProviderFactory.PROVIDER_ID.equals(representation.getProviderId()) ? createModelForOpenIdFederation(representation) : RepresentationToModel.toModel(realm, representation, session);
             if (!auth.hasOneAdminRole(AdminRoles.MANAGE_REALM) && identityProvider.isAllowAdminRoleMapping()) {
                 throw ErrorResponse.error("Only users with '" + AdminRoles.MANAGE_REALM
