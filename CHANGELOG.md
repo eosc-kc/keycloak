@@ -10,7 +10,7 @@ Full Keycloak upstream jira issue can be shown if filtered by Fix version.
 
 Our Keycloak version is working well with PostgreSQL database. For using other SQL databases, text field in database need to be evaluated.
 
-## [26.6.9-1.5] -2026-12-08
+## [26.6.9-1.5] -2026-12-09
 
 ### Added
 - Add support for optional tos_uri in RP entity metadata
@@ -23,6 +23,7 @@ Our Keycloak version is working well with PostgreSQL database. For using other S
 - Correct .well-known/openid-federation endpoint headers
 - Allow clearing the OpenID Federation Terms of Service URI
 - OpenIDFederation automatic registration bug fix
+- Fix identity provider links beyond first page
 
 ## [26.6.6-1.4] -2026-11-19
 
