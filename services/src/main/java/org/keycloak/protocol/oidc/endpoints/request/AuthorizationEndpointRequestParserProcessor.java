@@ -173,9 +173,7 @@ public class AuthorizationEndpointRequestParserProcessor {
                 // Define, if the request is `PAR` or usual `Request Object`.
                 RequestUriType requestUriType = getRequestUriType(requestUriParam);
                 if (requestUriType == RequestUriType.PAR) {
-                    client.setEnabled(false);
-                    client.updateClient();
-                    throw new RuntimeException("For automatic client registration, push authorization is not supported");
+                    new AuthzEndpointParParser(session, client, requestUriParam).parseRequest(request);
                 } else {
                     // Validate "requestUriParam" with allowed requestUris
                     List<String> requestUris = OIDCAdvancedConfigWrapper.fromClientModel(client).getRequestUris();

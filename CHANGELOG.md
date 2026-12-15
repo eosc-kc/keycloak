@@ -12,6 +12,9 @@ Our Keycloak version is working well with PostgreSQL database. For using other S
 
 ## [Unreleased]
 
+### Added
+- Support PAR request for automatic OpenId Federation as OP
+
 ### Fixed
 - OpenID Federation IdP default configuration based on resolved trust anchor
 
