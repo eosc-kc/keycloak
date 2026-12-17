@@ -24,7 +24,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.MultivaluedMap;
@@ -308,7 +307,7 @@ public class AuthenticationProcessor {
     }
 
     public void clearAuthenticatedUser() {
-        getAuthenticationSession().setAuthenticatedUser(null);
+        resetFlow();
     }
 
     private String getClientData() {
@@ -355,6 +354,7 @@ public class AuthenticationProcessor {
         String eventDetails;
         String userErrorMessage;
         Map<Class<?>, Object> state;
+        private boolean userReset;
 
         private Result(AuthenticationExecutionModel execution, Authenticator authenticator, List<AuthenticationExecutionModel> currentExecutions) {
             this.execution = execution;
@@ -410,7 +410,7 @@ public class AuthenticationProcessor {
 
         @Override
         public FlowStatus getStatus() {
-            return status;
+            return userReset ? FlowStatus.FLOW_RESET : status;
         }
 
         public ClientAuthenticator getClientAuthenticator() {
@@ -507,6 +507,7 @@ public class AuthenticationProcessor {
         @Override
         public void clearUser() {
             clearAuthenticatedUser();
+            userReset = true;
         }
 
         @Override
@@ -1010,6 +1011,8 @@ public class AuthenticationProcessor {
 
     public void resetFlow() {
         resetFlow(authenticationSession, flowPath);
+        userSession = null;
+        session.getContext().setUserSession(null);
 
         if (afterResetListener != null) {
             afterResetListener.run();
@@ -1019,23 +1022,16 @@ public class AuthenticationProcessor {
     public static void resetFlow(AuthenticationSessionModel authSession, String flowPath) {
         logger.debug("RESET FLOW");
         authSession.getParentSession().setTimestamp(Time.currentTime());
-        authSession.setAuthenticatedUser(null);
-        authSession.clearExecutionStatus();
-        authSession.clearUserSessionNotes();
+        // Preserve notes needed to resume the browser/client flow after first-broker-login.
         String client_execution = authSession.getAuthNote(AuthenticationProcessor.CLIENT_AUTHENTICATION_EXECUTION);
         String client_flow = authSession.getAuthNote(AuthenticationProcessor.CLIENT_FLOW_ID);
-        authSession.clearAuthNotes();
+        authSession.resetAuthentication();
         //keep CLIENT_AUTHENTICATION_EXECUTION and CLIENT_FLOW_ID if they exist
         if (client_execution != null) {
             authSession.setAuthNote(AuthenticationProcessor.CLIENT_AUTHENTICATION_EXECUTION, client_execution);
         }
         if (client_flow != null) {
             authSession.setAuthNote(AuthenticationProcessor.CLIENT_FLOW_ID, client_flow);
-        }
-
-        Set<String> requiredActions = authSession.getRequiredActions();
-        for (String reqAction : requiredActions) {
-            authSession.removeRequiredAction(reqAction);
         }
 
         authSession.setAction(CommonClientSessionModel.Action.AUTHENTICATE.name());

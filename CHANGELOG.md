@@ -17,6 +17,7 @@ Our Keycloak version is working well with PostgreSQL database. For using other S
 
 ### Fixed
 - OpenID Federation IdP default configuration based on resolved trust anchor
+- Fix [CVE-2026-127227] Account takeover in 26.8.2: post-broker login flag is not bound to the user who completed it
 
 ## [26.6.9-1.5] -2026-12-09
 
