@@ -325,7 +325,7 @@ export default function DetailSettings() {
     setProvider(fetchedProvider);
     setRefreshEnabled(
       !!fetchedProvider.config?.metadataDescriptorUrl ||
-        providerId === "openid-federation",
+        providerId === "openid-federation-explicit",
     );
 
     if (fetchedProvider.config?.authnContextClassRefs) {
@@ -410,7 +410,8 @@ export default function DetailSettings() {
       }
       reset(p);
       setRefreshEnabled(
-        p.config!.metadataDescriptorUrl || providerId === "openid-federation",
+        p.config!.metadataDescriptorUrl ||
+          providerId === "openid-federation-explicit",
       );
       addAlert(t("updateSuccessIdentityProvider"), AlertVariant.success);
     } catch (error) {
@@ -441,7 +442,7 @@ export default function DetailSettings() {
     continueButtonVariant: ButtonVariant.primary,
     onConfirm: async () => {
       try {
-        if (providerId === "openid-federation") {
+        if (providerId === "openid-federation-explicit") {
           await adminClient.identityProviders.refreshOidFed({ alias: alias });
         } else {
           await adminClient.identityProviders.refresh({ alias: alias });

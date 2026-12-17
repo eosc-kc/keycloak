@@ -43,7 +43,7 @@ const Fields = ({ readOnly, isOIDC }: DiscoverySettingsProps) => {
 
   return (
     <div className="pf-v5-c-form pf-m-horizontal">
-      {!readOnly && providerId !== "openid-federation" && (
+      {!readOnly && providerId !== "openid-federation-explicit" && (
         <AutoUpdateFields protocol={"oidc"} />
       )}
       <TextControl

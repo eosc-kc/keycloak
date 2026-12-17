@@ -8,7 +8,7 @@ export type IdentityProviderOpenIdFederationParams = { realm: string };
 const AddOpenIdFederation = lazy(() => import("../add/AddOpenIdFederation"));
 
 export const IdentityProviderOpendIdFederationRoute: AppRouteObject = {
-  path: "/:realm/identity-providers/openid-federation/add",
+  path: "/:realm/identity-providers/openid-federation-explicit/add",
   element: <AddOpenIdFederation />,
   breadcrumb: (t) => t("addOpenIdFederationProvider"),
   handle: {

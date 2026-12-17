@@ -1,5 +1,4 @@
 import type IdentityProviderRepresentation from "@keycloak/keycloak-admin-client/lib/defs/identityProviderRepresentation";
-import type OpenIdFederationRepresentation from "libs/keycloak-admin-client/lib/defs/openIdFederationRepresentation";
 
 import {
   ActionGroup,
@@ -7,7 +6,6 @@ import {
   Button,
   PageSection,
 } from "@patternfly/react-core";
-import { useEffect, useState } from "react";
 import { FormProvider, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Link, useNavigate } from "react-router-dom";
@@ -27,7 +25,7 @@ import { OIDCGeneralSettings } from "./OIDCGeneralSettings";
 
 export default function AddIdentityProvider() {
   const { t } = useTranslation();
-  const providerId = "openid-federation";
+  const providerId = "openid-federation-explicit";
 
   const { adminClient } = useAdminClient();
   const { addAlert, addError } = useAlerts();
@@ -41,27 +39,6 @@ export default function AddIdentityProvider() {
   });
 
   const { handleSubmit, formState } = form;
-
-  const [trustAnchors, setTrustAnchors] = useState<string[]>([]);
-
-  useEffect(() => {
-    const loadTrustAnchors = async () => {
-      try {
-        const openIdFederations = await adminClient.openIdFederations.find({
-          realm,
-        });
-        setTrustAnchors(
-          (openIdFederations ?? [])
-            .map((f: OpenIdFederationRepresentation) => f.trustAnchor)
-            .filter((x: any): x is string => Boolean(x)),
-        );
-      } catch {
-        setTrustAnchors([]);
-      }
-    };
-
-    void loadTrustAnchors();
-  }, [adminClient, realm]);
 
   const onSubmit = async (provider: IdentityProviderRepresentation) => {
     try {
@@ -96,11 +73,7 @@ export default function AddIdentityProvider() {
             onSubmit={handleSubmit(onSubmit)}
           >
             <OIDCGeneralSettings />
-            <OpenIdFederationSettings
-              readOnly={false}
-              create
-              trustAnchors={trustAnchors}
-            />
+            <OpenIdFederationSettings readOnly={false} create />
 
             <ActionGroup>
               <FormSubmitButton
