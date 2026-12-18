@@ -388,7 +388,7 @@ public class AccessTokenIntrospectionProvider<T extends AccessToken> implements 
 
         // Check if server-wide backwards compatibility option is enabled
         if (config.isAllowTokenIntrospectionWithoutAudienceCheck()) {
-            logger.warnf("Client '%s' introspecting token for '%s' without audience check (server-wide setting)",
+            logger.debugf("Client '%s' introspecting token for '%s' without audience check (server-wide setting)",
                     authenticatedClient.getClientId(), token.getIssuedFor());
             return true;
         }
