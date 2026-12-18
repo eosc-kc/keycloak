@@ -46,6 +46,7 @@ import org.keycloak.services.ErrorPageException;
 import org.keycloak.services.ServicesLogger;
 import org.keycloak.services.messages.Messages;
 import org.keycloak.services.util.AuthorizationContextUtil;
+import org.keycloak.util.JsonSerialization;
 import org.keycloak.util.TokenUtil;
 
 import org.jboss.logging.Logger;
@@ -56,6 +57,7 @@ import org.jboss.logging.Logger;
 public class AuthorizationEndpointRequestParserProcessor {
 
     private static final Logger logger = Logger.getLogger(AuthorizationEndpointRequestParserProcessor.class);
+    private static final List<String> ISHARE_REQUIRED_PARAMS = List.of(OIDCLoginProtocol.CLIENT_ID_PARAM, OIDCLoginProtocol.RESPONSE_TYPE_PARAM, OIDCLoginProtocol.REDIRECT_URI_PARAM, OIDCLoginProtocol.SCOPE_PARAM, OIDCLoginProtocol.STATE_PARAM, OIDCLoginProtocol.NONCE_PARAM, OIDCLoginProtocol.ACR_PARAM);
 
     public static AuthorizationEndpointRequest parseRequest(EventBuilder event, KeycloakSession session, ClientModel client, MultivaluedMap<String, String> requestParams, EndpointType endpointType, boolean ishareRequest) {
         try {
@@ -90,23 +92,83 @@ public class AuthorizationEndpointRequestParserProcessor {
                 Ishare ishare = new Ishare(session);
 
                 Map<String, Object> claims = ishare.getClaimsFromClientAssertion(requestParam);
-                Object redirectUri = claims.get("redirect_uri");
+
+                // Verify outer params match any corresponding claims inside the signed Request Object
+                ISHARE_REQUIRED_PARAMS.stream()
+                        .filter(paramName -> {
+                            String outerValue = requestParams.getFirst(paramName);
+                            Object innerValue = claims.get(paramName);
+                            return outerValue != null && innerValue != null && !outerValue.equals(String.valueOf(innerValue));
+                        })
+                        .findFirst()
+                        .ifPresent(paramName -> {
+                            throw new RuntimeException("Mismatch between outer parameter '" + paramName + "' and Request Object claim");
+                        });
+
+                // Extract all required & optional Request Object parameters
+                Object clientId = claims.get(OIDCLoginProtocol.CLIENT_ID_PARAM);
+                if (clientId != null) {
+                    request.clientId = clientId.toString();
+                }
+                Object responseType = claims.get(OIDCLoginProtocol.RESPONSE_TYPE_PARAM);
+                if (responseType != null) {
+                    request.responseType = responseType.toString();
+                }
+                Object responseMode = claims.get(OIDCLoginProtocol.RESPONSE_MODE_PARAM);
+                if (responseMode != null) {
+                    request.responseMode = responseMode.toString();
+                }
+                Object scope = claims.get(OIDCLoginProtocol.SCOPE_PARAM);
+                if (scope != null) {
+                    request.scope = scope.toString();
+                }
+                Object state = claims.get(OIDCLoginProtocol.STATE_PARAM);
+                if (state != null) {
+                    request.state = state.toString();
+                }
+                Object redirectUri = claims.get(OIDCLoginProtocol.REDIRECT_URI_PARAM);
                 if (redirectUri != null) {
                     request.redirectUriParam = redirectUri.toString();
                 }
-                Object nonce = claims.get("nonce");
+                Object nonce = claims.get(OIDCLoginProtocol.NONCE_PARAM);
                 if (nonce != null) {
                     request.nonce = nonce.toString();
                 }
-                Object acr_values = claims.get("acr_values");
-                if (acr_values != null) {
-                    String[] acr_values_str = acr_values.toString().split(" ");
-                    if (acr_values_str.length > 0 && !acr_values_str[0].isEmpty()) {
-                        request.acr = acr_values_str[0];
-                    }
+                Object acrValues = claims.get(OIDCLoginProtocol.ACR_PARAM);
+                if (acrValues != null) {
+                    request.acr = acrValues.toString().trim();
                 }
-
-            }else if (requestUriParam != null) {
+                Object prompt = claims.get(OIDCLoginProtocol.PROMPT_PARAM);
+                if (prompt != null) {
+                    request.prompt = prompt.toString();
+                }
+                Object loginHint = claims.get(OIDCLoginProtocol.LOGIN_HINT_PARAM);
+                if (loginHint != null) {
+                    request.loginHint = loginHint.toString();
+                }
+                Object uiLocales = claims.get(OIDCLoginProtocol.UI_LOCALES_PARAM);
+                if (uiLocales != null) {
+                    request.uiLocales = uiLocales.toString();
+                }
+                Object maxAge = claims.get(OIDCLoginProtocol.MAX_AGE_PARAM);
+                if (maxAge != null) {
+                    request.maxAge = Integer.valueOf(maxAge.toString());
+                }
+                Object claimsParam = claims.get(OIDCLoginProtocol.CLAIMS_PARAM);
+                if (claimsParam != null) {
+                    request.claims = claimsParam instanceof String
+                            ? claimsParam.toString()
+                            : JsonSerialization.writeValueAsString(claimsParam);
+                }
+                Object codeChallenge = claims.get(OIDCLoginProtocol.CODE_CHALLENGE_PARAM);
+                if (codeChallenge != null) {
+                    request.codeChallenge = codeChallenge.toString();
+                }
+                Object codeChallengeMethod = claims.get(OIDCLoginProtocol.CODE_CHALLENGE_METHOD_PARAM);
+                if (codeChallengeMethod != null) {
+                    request.codeChallengeMethod = codeChallengeMethod.toString();
+                }
+            } else if (requestUriParam != null) {
                 // Define, if the request is `PAR` or usual `Request Object`.
                 RequestUriType requestUriType = getRequestUriType(requestUriParam);
                 if (requestUriType == RequestUriType.PAR) {

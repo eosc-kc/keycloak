@@ -349,8 +349,8 @@ public class Ishare {
             if (!validateJwtToken(token, idpEORI)) {
                 return false;
             }
-            if (token.getExp() == null || token.getIat() == null || token.getExp() - token.getIat() != 30L) {
-                logger.error("exp - iat must be exactly 30 seconds");
+            if (token.getExp() == null || token.getIat() == null || token.getExp() >= token.getIat()) {
+                logger.error("exp must be after iat");
                 return false;
             }
             if (!clientId.equals(token.getIssuer())) {

@@ -304,32 +304,32 @@ public class AuthorizationEndpoint extends AuthorizationEndpointBase {
             Ishare ishare = new Ishare(session);
 
             String requestParam = params.getFirst(OIDCLoginProtocol.REQUEST_PARAM);
-            if (requestParam == null) {
-                throw new RuntimeException("Request Param required with ishare flow");
+            String requestUriParam = params.getFirst(OIDCLoginProtocol.REQUEST_URI_PARAM);
+            if (requestParam == null || requestUriParam != null) {
+                event.detail(Details.REASON, requestParam == null
+                        ? "Missing required 'request' parameter for iSHARE flow"
+                        : "Both 'request' and 'request_uri' parameters are not allowed");
+                event.error(Errors.INVALID_REQUEST);
+                throw new ErrorPageException(session, authenticationSession, Response.Status.BAD_REQUEST, Messages.INVALID_REQUEST);
             }
 
-            if (ishare.isProbablyJwe(requestParam)) {
-                logger.debug("Got encrypted JWE");
-                if (!ishare.decryptAndVerifyClientTokenAndParty(realm.getIssuer(), realm.getAttribute(Constants.PR_ISSUER), clientId, requestParam)) {
-                    throw new RuntimeException("Error validating decrypted jwt claims");
-                }
-            } else {
-                logger.debug("Got raw JWT");
-                if (!ishare.verifyAuthorizationClientToken(realm.getIssuer(), realm.getAttribute(Constants.PR_ISSUER), clientId, requestParam)) {
-                    throw new RuntimeException("Error validating jwt claims");
-                }
+            boolean verified = ishare.isProbablyJwe(requestParam)
+                    ? ishare.decryptAndVerifyClientTokenAndParty(realm.getIssuer(), realm.getAttribute(Constants.PR_ISSUER), clientId, requestParam)
+                    : ishare.verifyAuthorizationClientToken(realm.getIssuer(), realm.getAttribute(Constants.PR_ISSUER), clientId, requestParam);
+
+            if (!verified) {
+                event.detail(Details.REASON, "Error validating iSHARE request object or party claims");
+                event.error(Errors.INVALID_REQUEST);
+                throw new ErrorPageException(session, authenticationSession, Response.Status.BAD_REQUEST, Messages.INVALID_REQUEST);
             }
-            logger.infof("Client '%s' verified at ishare", clientId);
 
             if (client == null) {
-                logger.infof("Client '%s', exists on ishare and is active but does not exist on Keycloak. Auto create it!", clientId);
-
+                logger.infof("Client '%s' exists on iSHARE and is active but does not exist on Keycloak. Auto create it!", clientId);
                 client = ClientCreationUtils.createIshareClient(realm, clientId);
                 client.setStandardFlowEnabled(true);
                 client.updateClient();
                 client = realm.getClientByClientId(clientId);
                 //do we need and how implement enable authorization service?
-
                 logger.infof("Client '%s' created. ID: %s", clientId, client.getId());
             }
         } else if (UriUtils.isUri(clientId) && (client == null || !client.isEnabled()) && realm.isOpenIdFederationTypeRegistrationSupported(EntityTypeEnum.OPENID_PROVIDER, ClientRegistrationTypeEnum.AUTOMATIC)) {

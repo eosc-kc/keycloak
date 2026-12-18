@@ -15,6 +15,7 @@ Our Keycloak version is working well with PostgreSQL database. For using other S
 ### Changed
 - Upgrade Ishare Participant Registry to version 3.0.1
 - Upgrade Ishare UserInfo to version 3.0.1
+- Upgrade Ishare H2M authentication flow to version 3.0.1
 
 ## [26.6.9-1.6] -2026-12-18
 
