@@ -59,7 +59,7 @@ public class OpenIdFederationIdPExpirationTask implements ScheduledTask {
                         .detail("alias", alias);
                 event.success();
             }
-            realm.updateIdentityProvider(idp);
+            session.identityProviders().update(idp);
         }
     }
 }

@@ -18,8 +18,10 @@ import org.keycloak.jose.jws.JWSBuilder;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.protocol.oidc.OIDCLoginProtocol;
 import org.keycloak.protocol.oidc.utils.PkceUtils;
+import org.keycloak.protocol.trustchain.TrustChainProcessor;
 import org.keycloak.representations.JsonWebToken;
 import org.keycloak.sessions.AuthenticationSessionModel;
+import org.keycloak.urls.UrlType;
 import org.keycloak.util.Booleans;
 import org.keycloak.util.TokenUtil;
 import org.keycloak.utils.StringUtil;
@@ -61,11 +63,17 @@ public class OpenIdFederationAutomaticIdentityProvider extends OpenIdFederationE
         OpenIdFederationAutomaticIdentityProviderConfig config = getConfig();
 
         // §12.1: If Idp has expired, try resolve OP Trust Chain and metadata before the Authentication Request ( same as createAutomaticIdentityProvider update).
-        if (Instant.now().getEpochSecond() >= config.getExpirationTime()) {
-            logger.error("OpenId Federation IdP with alias= " + getConfig().getAlias() + " has expired. Attempting to resolve OP Trust Chain and metadata before authentication request was failed.");
-            config.setEnabled(false);
-            session.identityProviders().update(config);
-            throw new IdentityBrokerException("Failed to validate OP trust chain before authentication request");
+        if (!config.isEnabled() || Instant.now().getEpochSecond() >= config.getExpirationTime()) {
+            try {
+                TrustChainProcessor trustChainProcessor = session.getProvider(TrustChainProcessor.class, "openid-federation");
+                trustChainProcessor.updateIdP(config, session.getContext().getRealm(), session.getContext().getUri(UrlType.FRONTEND), session.getContext().getUri(UrlType.BACKEND));
+                session.identityProviders().update(config);
+            } catch (Exception e) {
+                logger.error("OpenId Federation IdP with alias= " + getConfig().getAlias() + " has expired. Attempting to resolve OP Trust Chain and metadata before authentication request was failed.");
+                config.setEnabled(false);
+                session.identityProviders().update(config);
+                throw new IdentityBrokerException("Failed to validate OP trust chain before authentication request");
+            }
         }
 
         AuthenticationSessionModel authenticationSession = request.getAuthenticationSession();
