@@ -384,8 +384,12 @@ public class UserInfoEndpoint {
             String signedUserInfo =  jwsBuilder.jsonContent(claims).sign(signer);
 
             try {
-                responseBuilder = Response.ok(cfg.isUserInfoEncryptionRequired() ? jweFromContent(signedUserInfo, "JWT") :
-                        signedUserInfo).header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JWT);
+                if (isIshare) {
+                    responseBuilder = Response.ok(Map.of("userinfoToken", signedUserInfo)).header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON);
+                } else {
+                    responseBuilder = Response.ok(cfg.isUserInfoEncryptionRequired() ? jweFromContent(signedUserInfo, "JWT") :
+                            signedUserInfo).header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JWT);
+                }
             } catch (RuntimeException re) {
                 if (isAutomaticClientUpdated) session.getTransactionManager().setRollbackOnly();
                 throw error.status(Response.Status.INTERNAL_SERVER_ERROR).build();

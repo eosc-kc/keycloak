@@ -4,6 +4,7 @@ import java.io.BufferedReader;
 import java.io.DataOutputStream;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Serializable;
 import java.net.HttpURLConnection;
@@ -14,7 +15,9 @@ import java.security.PrivateKey;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -44,6 +47,8 @@ import org.keycloak.util.JsonSerialization;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import org.jboss.logging.Logger;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -59,8 +64,8 @@ class ISHAREAuthenticatorConfig implements Serializable {
 }
 
 class ISHARESatellitePartiesResponse implements Serializable {
-    @JsonProperty("party_token")
-    public String party_token;
+    @JsonProperty("partyToken")
+    public String partyToken;
 }
 
 class ISHARESatelliteResponse implements Serializable {
@@ -83,8 +88,8 @@ class ISHARESatelliteResponse implements Serializable {
 }
 
 class ISHAREPartyToken extends JsonWebToken {
-    @JsonProperty("party_info")
-    public ISHAREPartyInfo party_info;
+    @JsonProperty("partyInfo")
+    public ISHAREPartyInfo partyInfo;
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -96,29 +101,111 @@ class Adherence implements Serializable
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 class ISHAREPartyInfo implements Serializable {
-    @JsonProperty("party_id")
-    public String party_id;
+    @JsonProperty("id")
+    public String id;
 
-    @JsonProperty("registrar_id")
-    public String registrar_id;
+    @JsonProperty("name")
+    public String name;
 
-    @JsonProperty("adherence")
-    public Adherence adherence;
+    @JsonProperty("alsoKnownAs")
+    public List<String> alsoKnownAs;
 
-    @JsonProperty("certificates")
-    public List<ISHARECertificateInfo> certificates;
+    @JsonProperty("claims")
+    public List<ISHAREClaim> claims;
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
-class ISHARECertificateInfo implements Serializable {
-    @JsonProperty("subject_name")
-    public String subject_name;
+@JsonTypeInfo(
+        use = JsonTypeInfo.Id.NAME,
+        include = JsonTypeInfo.As.EXISTING_PROPERTY,
+        property = "type",
+        visible = true,
+        defaultImpl = ISHAREClaim.class
+)
+@JsonSubTypes({
+        @JsonSubTypes.Type(value = ISHARECertificateClaim.class, name = "x509Certificate"),
+        @JsonSubTypes.Type(value = ISHAREFrameworkComplianceClaim.class, name = "frameworkCompliance"),
+        @JsonSubTypes.Type(value = ISHAREFrameworkRoleClaim.class, name = "frameworkRole"),
+        @JsonSubTypes.Type(value = ISHAREFrameworkAgreementClaim.class, name = "frameworkAgreement")
+})
+class ISHAREClaim implements Serializable {
+    @JsonProperty("id")
+    public String id;
 
-    @JsonProperty("certificate_type")
-    public String certificate_type;
+    @JsonProperty("status")
+    public String status;
+
+    @JsonProperty("registrarId")
+    public String registrarId;
+
+    @JsonProperty("startDate")
+    public String startDate; // or Instant / OffsetDateTime
+
+    @JsonProperty("endDate")
+    public String endDate;   // or Instant / OffsetDateTime
+
+    @JsonProperty("type")
+    public String type;
+}
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+class ISHARECertificateClaim extends ISHAREClaim {
+    @JsonProperty("subjectName")
+    public String subjectName;
+
+    @JsonProperty("certificateType")
+    public String certificateType;
 
     @JsonProperty("x5c")
-    public String x5c;
+    public List<String> x5c;
+
+    @JsonProperty("x5t#s256")
+    public String x5tS256;
+}
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+class ISHAREFrameworkComplianceClaim extends ISHAREClaim {
+    @JsonProperty("frameworkId")
+    public String frameworkId;
+}
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+class ISHAREFrameworkRoleClaim extends ISHAREClaim {
+    @JsonProperty("frameworkId")
+    public String frameworkId;
+
+    @JsonProperty("roleId")
+    public String roleId;
+
+    @JsonProperty("title")
+    public String title;
+
+    @JsonProperty("loa")
+    public String loa;
+
+    @JsonProperty("compliancyVerified")
+    public String compliancyVerified;
+
+    @JsonProperty("legalAdherence")
+    public String legalAdherence;
+}
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+class ISHAREFrameworkAgreementClaim extends ISHAREClaim {
+    @JsonProperty("frameworkId")
+    public String frameworkId;
+
+    @JsonProperty("agreementType")
+    public String agreementType;
+
+    @JsonProperty("agreementId")
+    public String agreementId;
+
+    @JsonProperty("title")
+    public String title;
+
+    @JsonProperty("verificationHash")
+    public String verificationHash;
 }
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -130,8 +217,8 @@ class JWEHeaderCerts implements Serializable {
 public class Ishare {
 
     private static final Logger logger = Logger.getLogger(Ishare.class);
-    public static final String CLIENT_ASSERTION_TYPE="urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
-    private static final String SUB_FOR_AUTHORIZATION="urn:TBD";
+    public static final String CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+    private static final String SUB_FOR_AUTHORIZATION = "urn:TBD";
     private static final List<Algorithm> JWS_HEADER_APPROVED_ALGORITHMS = Stream.of(Algorithm.RS256, Algorithm.RS384, Algorithm.RS512).toList();
 
     String iSHARESatellitePartyId;
@@ -147,8 +234,8 @@ public class Ishare {
     }
 
     protected boolean init() {
-        // TO-DO: Realm settings
         try {
+            // TO-DO: Realm settings
             String keycloakHome = System.getenv("QUARKUS_HOME");
 
             String configFilePath = (keycloakHome != null ? keycloakHome : "/srv/keycloak") + "/conf/ishare.json";
@@ -159,13 +246,15 @@ public class Ishare {
             ISHAREAuthenticatorConfig cfg = JsonSerialization.readValue(configFileContent, ISHAREAuthenticatorConfig.class);
 
             iSHARESatellitePartyId = cfg.satelliteId;
-            iSHARESatelliteBaseUrl = cfg.satelliteUrl;
+            // Remove trailing slash to avoid double slashes like //parties/
+            iSHARESatelliteBaseUrl = cfg.satelliteUrl != null ? cfg.satelliteUrl.replaceAll("/+$", "") : null;
 
-            FileInputStream inStream = new FileInputStream(cfg.ishareCaFile);
-            CertificateFactory cf = CertificateFactory.getInstance("X.509");
-            iSHARE_CA = (X509Certificate) cf.generateCertificate(inStream);
+            try (FileInputStream inStream = new FileInputStream(cfg.ishareCaFile)) {
+                CertificateFactory cf = CertificateFactory.getInstance("X.509");
+                iSHARE_CA = (X509Certificate) cf.generateCertificate(inStream);
+            }
         } catch (Exception e) {
-            logger.errorf(e,"Exception during init");
+            logger.errorf(e, "Exception during init");
             return false;
         }
 
@@ -173,22 +262,18 @@ public class Ishare {
         return true;
     }
 
-    private String getFileContent(FileInputStream fis, String encoding ) throws IOException
-    {
-        try (BufferedReader br = new BufferedReader( new InputStreamReader(fis, encoding )))
-        {
+    private String getFileContent(FileInputStream fis, String encoding) throws IOException {
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(fis, encoding))) {
             StringBuilder sb = new StringBuilder();
             String line;
-            while(( line = br.readLine()) != null ) {
-                sb.append( line );
-                sb.append( '\n' );
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
             }
             return sb.toString();
         }
     }
 
-    public boolean verifyClientToken(String idpEORI, String prIdpEORI, String incoming_token, String clientId)
-    {
+    public boolean verifyClientToken(String idpEORI, String prIdpEORI, String incoming_token, String clientId) {
         try {
             JWSInput jws = new JWSInput(incoming_token);
             if (!validateJwtCert(jws)) {
@@ -196,45 +281,48 @@ public class Ishare {
             }
 
             JsonWebToken token = jws.readJsonContent(JsonWebToken.class);
-            logger.debugf("Trying to validate jws token of ishare client authenticator. Token is: %s", JsonSerialization.writeValueAsString(token));
+            logger.debugf("Trying to validate jws token of ishare client authenticator. Token is: %s",
+                    JsonSerialization.writeValueAsString(token));
             if (!validateJwtToken(token, idpEORI)) {
                 return false;
             }
-            if (token.getExp() -  token.getIat() != 30L) {
+            if (token.getExp() == null || token.getIat() == null || token.getExp() - token.getIat() != 30L) {
                 logger.error("exp - iat must be exactly 30 seconds");
                 return false;
             }
 
-            if (token.getIssuer() == null || !token.getIssuer().equals(token.getSubject()) || !token.getIssuer().equals(clientId)){
+            if (token.getIssuer() == null || !token.getIssuer().equals(token.getSubject()) || !token.getIssuer().equals(clientId)) {
                 logger.error("Iss and sub must be equal to client_id");
                 return false;
             }
 
-            return verifyClientAtSatellite(clientId, jws.getHeader().getX5c().get(0), prIdpEORI != null ? prIdpEORI : idpEORI, createSatelliteClientAssertion(prIdpEORI != null ? prIdpEORI : idpEORI, this.session));
+            String callerId = prIdpEORI != null ? prIdpEORI : idpEORI;
+            return verifyClientAtSatellite(
+                    clientId,
+                    jws.getHeader().getX5c().get(0),
+                    callerId,
+                    createSatelliteClientAssertion(callerId, this.session)
+            );
         } catch (Exception e) {
-            logger.errorf(e,"Exception validating client_assertion");
+            logger.errorf(e, "Exception validating client_assertion");
             return false;
         }
     }
 
     public boolean isProbablyJwe(String incoming_token) {
         String[] parts = incoming_token.split("\\.");
-        return parts.length == 5; // JWE requires 5 parts
+        return parts.length == 5;
     }
 
-    JWE getDecryptedJWE(String incoming_token) throws JWEException
-    {
+    JWE getDecryptedJWE(String incoming_token) throws JWEException {
         JWE jwe = new JWE();
-
-        KeyWrapper key = this.session.keys().getActiveKey(session.getContext().getRealm(), KeyUse.SIG,"RS256");
-
-        jwe.getKeyStorage().setDecryptionKey((PrivateKey)key.getPrivateKey());
+        KeyWrapper key = this.session.keys().getActiveKey(session.getContext().getRealm(), KeyUse.SIG, "RS256");
+        jwe.getKeyStorage().setDecryptionKey((PrivateKey) key.getPrivateKey());
         jwe.verifyAndDecodeJwe(incoming_token);
         return jwe;
     }
 
-    public boolean decryptAndVerifyClientTokenAndParty(String idpEORI, String prIdpEORI, String clientId, String incoming_token)
-    {
+    public boolean decryptAndVerifyClientTokenAndParty(String idpEORI, String prIdpEORI, String clientId, String incoming_token) {
         try {
             JWE jwe = this.getDecryptedJWE(incoming_token);
 
@@ -245,13 +333,12 @@ public class Ishare {
 
             return this.verifyAuthorizationClientToken(idpEORI, prIdpEORI, clientId, client_assertion);
         } catch (Exception e) {
-            logger.errorf(e,"Exception validating client_assertion");
+            logger.errorf(e, "Exception validating client_assertion");
         }
         return false;
     }
 
-    public boolean verifyAuthorizationClientToken(String idpEORI, String prIdpEORI, String clientId, String incoming_token)
-    {
+    public boolean verifyAuthorizationClientToken(String idpEORI, String prIdpEORI, String clientId, String incoming_token) {
         try {
             JWSInput jws = new JWSInput(incoming_token);
             if (!validateJwtCert(jws)) {
@@ -262,55 +349,51 @@ public class Ishare {
             if (!validateJwtToken(token, idpEORI)) {
                 return false;
             }
-            if (token.getExp() -  token.getIat() != 30L) {
+            if (token.getExp() == null || token.getIat() == null || token.getExp() - token.getIat() != 30L) {
                 logger.error("exp - iat must be exactly 30 seconds");
                 return false;
             }
-            if (!clientId.equals(token.getIssuer())){
+            if (!clientId.equals(token.getIssuer())) {
                 logger.error("Iss must be equal to client_id");
                 return false;
             }
-
-            if (!SUB_FOR_AUTHORIZATION.equals(token.getSubject())){
+            if (!SUB_FOR_AUTHORIZATION.equals(token.getSubject())) {
                 logger.errorf("Sub must be equal to %s", SUB_FOR_AUTHORIZATION);
                 return false;
             }
 
-            return verifyClientAtSatellite(clientId, jws.getHeader().getX5c().get(0), prIdpEORI != null ? prIdpEORI : idpEORI, createSatelliteClientAssertion(prIdpEORI != null ? prIdpEORI : idpEORI, this.session));
+            String callerId = prIdpEORI != null ? prIdpEORI : idpEORI;
+            return verifyClientAtSatellite(
+                    clientId,
+                    jws.getHeader().getX5c().get(0),
+                    callerId,
+                    createSatelliteClientAssertion(callerId, this.session)
+            );
         } catch (Exception e) {
-            logger.errorf(e,"Exception validating client_assertion");
+            logger.errorf(e, "Exception validating client_assertion");
         }
         return false;
     }
 
-    private String getParamsString(Map<String, String> params) throws java.io.UnsupportedEncodingException {
+    private String getParamsString(Map<String, String> params) {
         StringBuilder result = new StringBuilder();
-
         for (Map.Entry<String, String> entry : params.entrySet()) {
-            result.append(URLEncoder.encode(entry.getKey(), "UTF-8"));
+            result.append(URLEncoder.encode(entry.getKey(), StandardCharsets.UTF_8));
             result.append("=");
-            result.append(URLEncoder.encode(entry.getValue(), "UTF-8"));
+            result.append(URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8));
             result.append("&");
         }
-
-        String resultString = result.toString();
-        return resultString.length() > 0
-                ? resultString.substring(0, resultString.length() - 1)
-                : resultString;
+        return result.length() > 0 ? result.substring(0, result.length() - 1) : "";
     }
 
-    private String createSatelliteClientAssertion(String idpEORI, KeycloakSession session)
-    {
+    private String createSatelliteClientAssertion(String idpEORI, KeycloakSession session) {
         JWSBuilder jwsBuilder = new JWSBuilder();
 
         SignatureProvider signatureProvider = session.getProvider(SignatureProvider.class, "RS256");
         SignatureSignerContext signer = signatureProvider.signer();
         List<X509Certificate> certs = signer.getCertificateChain();
-        if (certs != null && certs.size() > 0) {
-            jwsBuilder = jwsBuilder.x5c(certs);
-        }
 
-        Map<String, Object> claims = new HashMap<String, Object>();
+        Map<String, Object> claims = new HashMap<>();
         claims.put("jti", UUID.randomUUID().toString());
         claims.put("iss", idpEORI);
         claims.put("sub", idpEORI);
@@ -320,9 +403,12 @@ public class Ishare {
         claims.put("nbf", now.getEpochSecond());
         claims.put("exp", now.plus(30L, ChronoUnit.SECONDS).getEpochSecond());
 
+        if (certs != null && !certs.isEmpty()) {
+            jwsBuilder = jwsBuilder.x5c(certs);
+        }
+
         String client_assertion = jwsBuilder
                 .type("JWT")
-                .x5c(certs)
                 .jsonContent(claims)
                 .sign(signer);
 
@@ -330,21 +416,25 @@ public class Ishare {
         return client_assertion;
     }
 
-    private String readBody(HttpURLConnection connection) throws Exception
-    {
-        BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()));
-        String inputLine;
-        StringBuffer content = new StringBuffer();
-        while ((inputLine = reader.readLine()) != null) {
-            content.append(inputLine);
+    private String readBody(HttpURLConnection connection) throws Exception {
+        InputStream stream = connection.getResponseCode() >= 400
+                ? connection.getErrorStream()
+                : connection.getInputStream();
+        if (stream == null) {
+            return "";
         }
-        reader.close();
-        return content.toString();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            StringBuilder content = new StringBuilder();
+            String inputLine;
+            while ((inputLine = reader.readLine()) != null) {
+                content.append(inputLine);
+            }
+            return content.toString();
+        }
     }
 
-    private String getAccessTokenFromSatellite(String idpEORI, String client_assertion) throws Exception
-    {
-        String tokenURL = iSHARESatelliteBaseUrl.concat("/connect/token");
+    private String getAccessTokenFromSatellite(String idpEORI, String client_assertion) throws Exception {
+        String tokenURL = iSHARESatelliteBaseUrl + "/connect/token";
 
         URL url = new URL(tokenURL);
         HttpURLConnection connection = (HttpURLConnection) url.openConnection();
@@ -359,8 +449,7 @@ public class Ishare {
         parameters.put("scope", Constants.ISHARE_SCOPE);
         parameters.put("client_id", idpEORI);
 
-        String formBodyData = getParamsString(parameters);
-        byte[] postDataBytes = formBodyData.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] postDataBytes = getParamsString(parameters).getBytes(StandardCharsets.UTF_8);
         connection.setRequestProperty("Content-Length", String.valueOf(postDataBytes.length));
         connection.setDoOutput(true);
 
@@ -389,15 +478,15 @@ public class Ishare {
         }
     }
 
-    private boolean verifyClientAtSatellite(String clientId, String clientCert, String idpEORI, String client_assertion) throws Exception
-    {
+    private boolean verifyClientAtSatellite(String clientId, String clientCert, String idpEORI, String client_assertion) throws Exception {
         String access_token = getAccessTokenFromSatellite(idpEORI, client_assertion);
         if (access_token == null) {
             return false;
         }
 
-        //String tokenURL = iSHARESatelliteBaseUrl.concat(new String("/parties/").concat(callingPartyId));
-        String tokenURL = iSHARESatelliteBaseUrl + "/parties/" + clientId;
+        // URL-encode clientId so did:ishare:... becomes did%3Aishare%3A...
+        String encodedClientId = URLEncoder.encode(clientId, StandardCharsets.UTF_8);
+        String tokenURL = iSHARESatelliteBaseUrl + "/parties/" + encodedClientId;
         logger.tracef("call %s", tokenURL);
 
         URL url = new URL(tokenURL);
@@ -417,15 +506,15 @@ public class Ishare {
 
         ISHARESatellitePartiesResponse resp = JsonSerialization.readValue(body, ISHARESatellitePartiesResponse.class);
 
-        if (!validatePartiesToken(resp.party_token, clientId, clientCert, idpEORI)) {
+        if (resp == null || resp.partyToken == null || resp.partyToken.isEmpty()) {
+            logger.error("error getting parties: missing partyToken in response");
             return false;
         }
 
-        return true;
+        return validatePartiesToken(resp.partyToken, clientId, clientCert, idpEORI);
     }
 
-    private boolean validatePartiesToken(String partiesToken, String clientId, String clientCert, String idpEORI) throws Exception
-    {
+    private boolean validatePartiesToken(String partiesToken, String clientId, String clientCert, String idpEORI) throws Exception {
         logger.tracef("validate parties token: %s", partiesToken);
         JWSInput jws = new JWSInput(partiesToken);
         if (!validateJwtCert(jws)) {
@@ -439,34 +528,90 @@ public class Ishare {
             return false;
         }
 
-        byte[] contentBytes = Base64Url.decode(jws.getEncodedContent());
+        // partyToken issuer & subject must be the Participant Registry / Satellite itself
+        if (!iSHARESatellitePartyId.equals(token.getIssuer()) || !iSHARESatellitePartyId.equals(token.getSubject())) {
+            logger.errorf("Error validating parties token. iss/sub (%s / %s) must match satellite ID: %s",
+                    token.getIssuer(), token.getSubject(), iSHARESatellitePartyId);
+            return false;
+        }
 
-        logger.tracef("token content: %s", new String(contentBytes));
+        byte[] contentBytes = Base64Url.decode(jws.getEncodedContent());
+        logger.tracef("token content: %s", new String(contentBytes, StandardCharsets.UTF_8));
 
         ISHAREPartyToken partyInfoToken = JsonSerialization.readValue(contentBytes, ISHAREPartyToken.class);
+        ISHAREPartyInfo partyInfo = partyInfoToken.partyInfo;
 
-        if (!partyInfoToken.party_info.party_id.equals(clientId)) {
-            logger.errorf("Error validating parties token. invalid party_id in party token: %s. Should be: %s", partyInfoToken.party_info.party_id, clientId);
+        if (partyInfo == null) {
+            logger.error("Error validating parties token. Missing partyInfo in token");
             return false;
         }
 
-        if (!partyInfoToken.party_info.adherence.status.equals("Active")) {
-            logger.error("Error validating parties token. party not active");
+        // 1. Validate party identifier (matches primary id or alsoKnownAs)
+        boolean idMatches = clientId.equals(partyInfo.id) ||
+                (partyInfo.alsoKnownAs != null && partyInfo.alsoKnownAs.contains(clientId));
+
+        if (!idMatches) {
+            logger.errorf("Error validating parties token. invalid id in party token: %s (alsoKnownAs: %s). Should be: %s",
+                    partyInfo.id, partyInfo.alsoKnownAs, clientId);
             return false;
         }
 
-        List<ISHARECertificateInfo> storedCerts = partyInfoToken.party_info.certificates;
-        boolean atLeastOneCert = storedCerts.stream().anyMatch(cert -> cert.x5c.equals(clientCert));
+        if (partyInfo.claims == null || partyInfo.claims.isEmpty()) {
+            logger.error("Error validating parties token. No claims found in partyInfo");
+            return false;
+        }
+
+        Instant now = Instant.now();
+
+        // 2. Validate active frameworkCompliance claim for iSHARE
+        boolean isCompliant = partyInfo.claims.stream()
+                .filter(ISHAREFrameworkComplianceClaim.class::isInstance)
+                .map(ISHAREFrameworkComplianceClaim.class::cast)
+                .anyMatch(claim -> isClaimActive(claim, now) && "iSHARE".equals(claim.frameworkId));
+
+        if (!isCompliant) {
+            logger.error("Error validating parties token. party has no active iSHARE frameworkCompliance claim");
+            return false;
+        }
+
+        // 3. Validate matching active x509Certificate claim (leaf cert is x5c.get(0))
+        boolean atLeastOneCert = partyInfo.claims.stream()
+                .filter(ISHARECertificateClaim.class::isInstance)
+                .map(ISHARECertificateClaim.class::cast)
+                .filter(claim -> isClaimActive(claim, now))
+                .anyMatch(cert -> cert.x5c != null
+                        && !cert.x5c.isEmpty()
+                        && normalizeCert(clientCert).equals(normalizeCert(cert.x5c.get(0))));
 
         if (!atLeastOneCert) {
-            logger.error("Error validating parties token. no matching certificate found in jwt");
+            logger.error("Error validating parties token. no matching active certificate found in jwt");
         }
 
         return atLeastOneCert;
     }
 
-    public boolean validateJwtToken(JsonWebToken token, String idpEORI)
-    {
+    private String normalizeCert(String cert) {
+        return cert == null ? "" : cert.replaceAll("\\s+", "");
+    }
+
+    private boolean isClaimActive(ISHAREClaim claim, Instant now) {
+        if (!"active".equalsIgnoreCase(claim.status)) {
+            return false;
+        }
+        try {
+            if ((claim.startDate != null && now.isBefore(Instant.parse(claim.startDate)))
+                    || (claim.endDate != null && now.isAfter(Instant.parse(claim.endDate)))) {
+                return false;
+            }
+        } catch (DateTimeParseException e) {
+            logger.warnf("Invalid date format in claim %s: start=%s, end=%s",
+                    claim.id, claim.startDate, claim.endDate);
+            return false;
+        }
+        return true;
+    }
+
+    public boolean validateJwtToken(JsonWebToken token, String idpEORI) {
         if (!token.isActive()) {
             logger.error("token is not active anymore");
             return false;
@@ -475,34 +620,28 @@ public class Ishare {
             logger.error("token iat must be declared and be before now");
             return false;
         }
-        if (token.getId() == null) {
-            logger.error("token iat must be declared");
+        if (token.getId() == null || token.getId().isEmpty()) {
+            logger.error("token jti must be declared");
             return false;
         }
 
         if (!token.hasAudience(idpEORI)) {
             logger.errorf("Invalid aud: %s. Should be: %s", Arrays.toString(token.getAudience()), idpEORI);
             return false;
-          //  logger.warnf("Invalid aud: %s. Should be: %s", Arrays.toString(token.getAudience()), idpEORI);
         }
 
         return true;
     }
 
-    public Map<String, Object> getClaimsFromClientAssertion(String assertion)
-    {
+    public Map<String, Object> getClaimsFromClientAssertion(String assertion) {
         if (this.isProbablyJwe(assertion)) {
             try {
                 JWE jwe = this.getDecryptedJWE(assertion);
 
                 String nested_assertion = new String(jwe.getContent(), StandardCharsets.UTF_8);
-
+                
                 JWSInput jws = new JWSInput(nested_assertion);
-
-                JsonWebToken webtoken = jws.readJsonContent(JsonWebToken.class);
-
-                Map<String, Object> claims = webtoken.getOtherClaims();
-                return claims;
+                return jws.readJsonContent(JsonWebToken.class).getOtherClaims();
             } catch (JWEException e) {
                 logger.errorf("JWE Exception");
                 return new HashMap<>();
@@ -513,18 +652,15 @@ public class Ishare {
         } else {
             try {
                 JWSInput jws = new JWSInput(assertion);
-                JsonWebToken webtoken = jws.readJsonContent(JsonWebToken.class);
-                Map<String, Object> claims = webtoken.getOtherClaims();
-                return claims;
+                return jws.readJsonContent(JsonWebToken.class).getOtherClaims();
             } catch (JWSInputException e) {
-                logger.errorf(e,"Invalid JWS Input");
+                logger.errorf(e, "Invalid JWS Input");
                 return new HashMap<>();
             }
         }
     }
 
-    public boolean validateJwtCert(JWSInput jws) throws Exception
-    {
+    public boolean validateJwtCert(JWSInput jws) throws Exception {
         JWSHeader header = jws.getHeader();
         if (header.getAlgorithm() == null || !JWS_HEADER_APPROVED_ALGORITHMS.contains(header.getAlgorithm())) {
             logger.errorf("Invalid JWT alg: %s. Must be RS256, RS384, or RS512", header.getAlgorithm());
@@ -540,12 +676,27 @@ public class Ishare {
             return false;
         }
 
-        X509Certificate cert = PemUtils.decodeCertificate(x5c.get(0));
+        // Decode and validate the full certificate chain (leaf -> intermediate -> root)
+        List<X509Certificate> chain = new ArrayList<>();
+        for (String certB64 : x5c) {
+            X509Certificate c = PemUtils.decodeCertificate(certB64);
+            c.checkValidity(); // Verify notBefore / notAfter
+            chain.add(c);
+        }
 
-        // Note: This works only if iSHARE_CA has full chain to root.
-        cert.verify(iSHARE_CA.getPublicKey());
+        // Verify each certificate is signed by the next one in the chain
+        for (int i = 0; i < chain.size() - 1; i++) {
+            chain.get(i).verify(chain.get(i + 1).getPublicKey());
+        }
 
-        if (jws.getSignature() == null || !RSAProvider.verify(jws, cert.getPublicKey())) {
+        // Verify the top of the chain is signed by (or equals) the configured iSHARE_CA
+        X509Certificate topCert = chain.get(chain.size() - 1);
+        if (!topCert.equals(iSHARE_CA)) {
+            topCert.verify(iSHARE_CA.getPublicKey());
+        }
+
+        X509Certificate leafCert = chain.get(0);
+        if (jws.getSignature() == null || !RSAProvider.verify(jws, leafCert.getPublicKey())) {
             logger.error("JWT signature key used does not correspond with public key from the x5c certificate");
             return false;
         }
