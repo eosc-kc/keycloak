@@ -349,7 +349,7 @@ public class Ishare {
             if (!validateJwtToken(token, idpEORI)) {
                 return false;
             }
-            if (token.getExp() == null || token.getIat() == null || token.getExp() >= token.getIat()) {
+            if (token.getExp() == null || token.getIat() == null || token.getExp() <= token.getIat()) {
                 logger.error("exp must be after iat");
                 return false;
             }
