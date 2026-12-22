@@ -16,6 +16,8 @@ Our Keycloak version is working well with PostgreSQL database. For using other S
 - Upgrade Ishare Participant Registry to version 3.0.1
 - Upgrade Ishare UserInfo to version 3.0.1
 - Upgrade Ishare H2M authentication flow to version 3.0.1
+- Clarify explicit registration in the OpenID Federation identity provider UI and remove the separate Trust Anchor Settings section
+- Update the Keycloak server README with distribution and startup guidance
 
 ## [26.6.9-1.6] -2026-12-18
 
