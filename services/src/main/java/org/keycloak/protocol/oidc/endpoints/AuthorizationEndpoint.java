@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
@@ -297,7 +298,7 @@ public class AuthorizationEndpoint extends AuthorizationEndpointBase {
         event.client(clientId);
         client = realm.getClientByClientId(clientId);
 
-        ishareRequest = realm.getAttribute(Constants.ISHARE_ENABLED, false) && AuthorizationEndpointRequestParserProcessor.hasScope(event, session, params, Constants.ISHARE_SCOPE);
+        ishareRequest = realm.getAttribute(Constants.ISHARE_ENABLED, false) && AuthorizationEndpointRequestParserProcessor.hasScopes(params, Stream.of(Constants.ISHARE_SCOPE, OAuth2Constants.SCOPE_OPENID).toList());
 
         if (ishareRequest) {
             // create client dynamically
@@ -342,7 +343,11 @@ public class AuthorizationEndpoint extends AuthorizationEndpointBase {
                     logger.errorf(e, "Unexpected error occurred while creating/updating automatic client '%s'", clientId);
                     throw new ErrorResponseException(Errors.INVALID_REQUEST, e.getMessage(), Response.Status.BAD_REQUEST);
                 }
+        } else  if (client != null && Boolean.TRUE.equals(client.getAttribute(Constants.ISHARE_ENABLED))) {
+            event.error(Errors.INVALID_SCOPE);
+            throw new ErrorPageException(session, authenticationSession, Response.Status.BAD_REQUEST, "Invalid scopes for Ishare authorization.");
         }
+
 
         if (client == null) {
             event.error(Errors.CLIENT_NOT_FOUND);

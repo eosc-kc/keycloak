@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
@@ -220,6 +221,7 @@ public class Ishare {
     public static final String CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
     private static final String SUB_FOR_AUTHORIZATION = "urn:TBD";
     private static final List<Algorithm> JWS_HEADER_APPROVED_ALGORITHMS = Stream.of(Algorithm.RS256, Algorithm.RS384, Algorithm.RS512).toList();
+    private static final int MIN_RSA_KEY_SIZE = 2048;
 
     String iSHARESatellitePartyId;
     String iSHARESatelliteBaseUrl;
@@ -625,8 +627,9 @@ public class Ishare {
             return false;
         }
 
-        if (!token.hasAudience(idpEORI)) {
-            logger.errorf("Invalid aud: %s. Should be: %s", Arrays.toString(token.getAudience()), idpEORI);
+        String[] audiences = token.getAudience();
+        if (audiences == null || audiences.length != 1 || !idpEORI.equals(audiences[0])) {
+            logger.errorf("Invalid aud: %s. Must be a single audience matching: %s", Arrays.toString(audiences), idpEORI);
             return false;
         }
 
@@ -681,6 +684,10 @@ public class Ishare {
         for (String certB64 : x5c) {
             X509Certificate c = PemUtils.decodeCertificate(certB64);
             c.checkValidity(); // Verify notBefore / notAfter
+            if (!(c.getPublicKey() instanceof RSAPublicKey rsaKey) || rsaKey.getModulus().bitLength() < 2048) {
+                logger.error("Invalid certificate in x5c: key must be RSA with at least 2048 bits");
+                return false;
+            }
             chain.add(c);
         }
 

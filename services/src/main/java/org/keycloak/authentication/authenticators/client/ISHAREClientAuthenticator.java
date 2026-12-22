@@ -9,6 +9,7 @@ import java.util.stream.Stream;
 
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
 
@@ -84,6 +85,8 @@ public class ISHAREClientAuthenticator extends AbstractClientAuthenticator {
             if (formData.containsKey(OAuth2Constants.CLIENT_ASSERTION_TYPE)) {
                 client_assertion_type = formData.getFirst(OAuth2Constants.CLIENT_ASSERTION_TYPE);
             }
+        } else {
+            formData = new MultivaluedHashMap<>();
         }
 
         if (client_id == null) {
@@ -112,9 +115,11 @@ public class ISHAREClientAuthenticator extends AbstractClientAuthenticator {
             failBadRequest(Errors.INVALID_CLIENT_CREDENTIALS,"client_assertion_type must be urn:ietf:params:oauth:client-assertion-type:jwt-bearer");
         }
 
-        String scopeValue = formData.getFirst(OAuth2Constants.SCOPE);
-        if (scopeValue == null || Stream.of(scopeValue).noneMatch(c -> c.equals(Constants.ISHARE_SCOPE))){
-            failBadRequest(Errors.INVALID_REQUEST,"scope parameter does not contain iSHARE scope");
+        if (!OAuth2Constants.AUTHORIZATION_CODE.equals(formData.getFirst(OAuth2Constants.GRANT_TYPE))) {
+            String scopeValue = formData.getFirst(OAuth2Constants.SCOPE);
+            if (scopeValue == null || Stream.of(scopeValue).noneMatch(c -> c.equals(Constants.ISHARE_SCOPE))) {
+                failBadRequest(Errors.INVALID_REQUEST, "scope parameter does not contain iSHARE scope");
+            }
         }
 
         context.getEvent().client(client_id);
