@@ -19,8 +19,7 @@ package org.keycloak.authentication.authenticators.conditional;
 
 import org.keycloak.authentication.AuthenticationFlowCallback;
 import org.keycloak.authentication.AuthenticationFlowContext;
-import org.keycloak.authentication.AuthenticationFlowError;
-import org.keycloak.authentication.AuthenticationFlowException;
+import org.keycloak.authentication.authenticators.util.AcrNotFulfilledException;
 import org.keycloak.authentication.authenticators.util.AcrStore;
 import org.keycloak.authentication.authenticators.util.LoAUtil;
 import org.keycloak.models.AuthenticationFlowModel;
@@ -28,7 +27,6 @@ import org.keycloak.models.Constants;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
-import org.keycloak.services.messages.Messages;
 import org.keycloak.sessions.AuthenticationSessionModel;
 
 import org.jboss.logging.Logger;
@@ -72,7 +70,7 @@ public class ConditionalLoaAuthenticator implements ConditionalAuthenticator, Au
             int maxAge = getMaxAge(context);
             boolean previouslyAuthenticated = (acrStore.isLevelAuthenticatedInPreviousAuth(configuredLoa, maxAge));
             if (previouslyAuthenticated) {
-                if (Boolean.valueOf(context.getAuthenticatorConfig().getConfig().get(OVERRIDEN_LOA)) && currentAuthenticationLoa < configuredLoa) {
+                if (isOverridenLoa(context) && currentAuthenticationLoa < configuredLoa) {
                     acrStore.setLevelAuthenticatedToCurrentRequest(configuredLoa);
                 }
             }
@@ -93,7 +91,7 @@ public class ConditionalLoaAuthenticator implements ConditionalAuthenticator, Au
             return;
         }
         int currentAuthenticationLoa = acrStore.getLevelOfAuthenticationFromCurrentAuthentication();
-        if (Boolean.valueOf(context.getAuthenticatorConfig().getConfig().get(OVERRIDEN_LOA)) && currentAuthenticationLoa < newLoa) {
+        if (isOverridenLoa(context) && currentAuthenticationLoa < newLoa) {
             int maxAge = getMaxAge(context);
             if (maxAge == 0) {
                 logger.tracef("Skip updating authenticated level '%d' in condition '%s' for future authentications due max-age set to 0", newLoa, context.getAuthenticatorConfig().getAlias());
@@ -104,10 +102,6 @@ public class ConditionalLoaAuthenticator implements ConditionalAuthenticator, Au
                 acrStore.setLevelAuthenticated(newLoa);
             }
         }
-//        if (acrStore.isLevelOfAuthenticationForced() && !acrStore.isLevelOfAuthenticationSatisfiedFromCurrentAuthentication(context.getTopLevelFlow()) ){
-//            //if it is set check for forced level based on current authenticator loa (mainly IdP return) => else return error
-//            throwAuthenticationErrorForForcedLoa(acrStore, newLoa);
-//        }
     }
 
     @Override
@@ -117,17 +111,11 @@ public class ConditionalLoaAuthenticator implements ConditionalAuthenticator, Au
 
         logger.tracef("Finished authentication at level %d when authenticating authSession '%s'.", acrStore.getLevelOfAuthenticationFromCurrentAuthentication(), authSession.getParentSession().getId());
         if (acrStore.isLevelOfAuthenticationForced() && !acrStore.isLevelOfAuthenticationSatisfiedFromCurrentAuthentication(topFlow)) {
-            throwAuthenticationErrorForForcedLoa(acrStore, acrStore.getRequestedLevelOfAuthentication(topFlow));
+            throw new AcrNotFulfilledException(acrStore.getRequestedLevelOfAuthentication(topFlow), acrStore.getEffectiveLevelOfAuthentication());
         }
 
         logger.tracef("Updating authenticated levels in authSession '%s' to user session note for future authentications: %s", authSession.getParentSession().getId(), authSession.getAuthNote(Constants.LOA_MAP));
         authSession.setUserSessionNote(Constants.LOA_MAP, authSession.getAuthNote(Constants.LOA_MAP));
-    }
-
-    private void throwAuthenticationErrorForForcedLoa(AcrStore acrStore, int requestedLoa){
-        String details = String.format("Forced level of authentication did not meet the requirements. Requested level: %d, Fulfilled level: %d", requestedLoa
-                , acrStore.getLevelOfAuthenticationFromCurrentAuthentication());
-        throw new AuthenticationFlowException(AuthenticationFlowError.GENERIC_AUTHENTICATION_ERROR, details, Messages.ACR_NOT_FULFILLED);
     }
 
     private Integer getConfiguredLoa(AuthenticationFlowContext context) {
@@ -136,6 +124,16 @@ public class ConditionalLoaAuthenticator implements ConditionalAuthenticator, Au
 
     private int getMaxAge(AuthenticationFlowContext context) {
         return LoAUtil.getMaxAgeFromLoaConditionConfiguration(context.getAuthenticatorConfig());
+    }
+
+    /**
+     * default true for OVERRIDEN_LOA as Keycloak upstream and default provider
+     * @param context
+     * @return
+     */
+    private boolean isOverridenLoa(AuthenticationFlowContext context) {
+        String value = context.getAuthenticatorConfig().getConfig().get(OVERRIDEN_LOA);
+        return value == null || Boolean.parseBoolean(value);
     }
 
     @Override
