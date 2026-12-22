@@ -64,7 +64,7 @@ export default function AddIdentityProvider() {
 
   return (
     <>
-      <ViewHeader titleKey="addOpenIdFederationProvider" />
+      <ViewHeader titleKey="addOpenIdFederationProviderExplicitRegistration" />
       <PageSection variant="light">
         <FormProvider {...form}>
           <FormAccess

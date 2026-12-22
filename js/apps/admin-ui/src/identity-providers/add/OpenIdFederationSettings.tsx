@@ -1,6 +1,6 @@
 import type IdentityProviderRepresentation from "@keycloak/keycloak-admin-client/lib/defs/identityProviderRepresentation";
 
-import { FormGroup, Title } from "@patternfly/react-core";
+import { FormGroup } from "@patternfly/react-core";
 import { useFormContext, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 
@@ -66,10 +66,6 @@ export const OpenIdFederationSettings = ({
         </>
       ) : (
         <>
-          <Title headingLevel="h2" size="xl" className="kc-form-panel__title">
-            {t("openIdFederationSettings")}
-          </Title>
-
           <TextControl
             name="config.issuer"
             label={t("issuer")}

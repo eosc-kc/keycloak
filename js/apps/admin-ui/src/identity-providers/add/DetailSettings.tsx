@@ -543,17 +543,15 @@ export default function DetailSettings() {
         >
           {isSocial && <GeneralSettings create={false} id={providerId} />}
           {(isOIDC || isOAuth2) && <OIDCGeneralSettings />}
+          {provider.providerId!.includes("openid-federation") && (
+            <OpenIdFederationSettings readOnly={true} />
+          )}
           {isSAML && <SamlGeneralSettings isAliasReadonly />}
           {providerInfo && (
             <DynamicComponents stringify properties={providerInfo.properties} />
           )}
         </FormAccess>
       ),
-    },
-    {
-      title: t("openIdFederationSettings"),
-      isHidden: !provider.providerId!.includes("openid-federation"),
-      panel: <OpenIdFederationSettings readOnly={true} />,
     },
     {
       title: t("oidcSettings"),
