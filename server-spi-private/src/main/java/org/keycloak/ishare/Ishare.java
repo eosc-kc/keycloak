@@ -681,6 +681,7 @@ public class Ishare {
 
         // Decode and validate the full certificate chain (leaf -> intermediate -> root)
         List<X509Certificate> chain = new ArrayList<>();
+        logger.debugf("x5c header (%d certs): %s", x5c.size(), x5c);
         for (String certB64 : x5c) {
             X509Certificate c = PemUtils.decodeCertificate(certB64);
             c.checkValidity(); // Verify notBefore / notAfter
@@ -699,6 +700,7 @@ public class Ishare {
         // Verify the top of the chain is signed by (or equals) the configured iSHARE_CA
         X509Certificate topCert = chain.get(chain.size() - 1);
         if (!topCert.equals(iSHARE_CA)) {
+            logger.debug("Try to verify with iSHARE CA:\n" + iSHARE_CA.toString());
             topCert.verify(iSHARE_CA.getPublicKey());
         }
 
