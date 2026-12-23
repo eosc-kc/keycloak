@@ -21,6 +21,7 @@ import org.jboss.logging.Logger;
 public class OpenIdFederationIdPExpirationTask implements ScheduledTask {
 
     protected static final Logger logger = Logger.getLogger(OpenIdFederationIdPExpirationTask.class);
+    public static final String OPENID_FEDERATION_EXPLICIT = "openid-federation-explicit";
 
     public static final String KEYCLOAK_URL = "keycloakUrl";
     protected final String alias;
@@ -41,19 +42,19 @@ public class OpenIdFederationIdPExpirationTask implements ScheduledTask {
         }
         session.getContext().setRealm(realm);
         IdentityProviderModel idp = session.identityProviders().getByAlias(alias);
-        if (idp != null && "openid-federation".equals(idp.getProviderId()) && idp.getConfig().get(OIDCConfigAttributes.EXPIRATION_TIME) != null && Instant.now().getEpochSecond() >= Long.parseLong(idp.getConfig().get(OIDCConfigAttributes.EXPIRATION_TIME))) {
-            logger.info(" OpenId Federation IdP with alias= " + alias + " has expired.");
+        if (idp != null && OPENID_FEDERATION_EXPLICIT.equals(idp.getProviderId()) && idp.getConfig().get(OIDCConfigAttributes.EXPIRATION_TIME) != null && Instant.now().getEpochSecond() >= Long.parseLong(idp.getConfig().get(OIDCConfigAttributes.EXPIRATION_TIME))) {
+            logger.info(idp.getProviderId() + " IdP with alias= " + alias + " has expired.");
             TrustChainProcessor trustChainProcessor = session.getProvider(TrustChainProcessor.class, "openid-federation");
             try {
                 UriInfo fixedUriInfo = new EnvKeycloakUriInfo(URI.create(realm.getAttribute(KEYCLOAK_URL)));
                 session.getContext().setRealm(realm);
                 idp = trustChainProcessor.updateIdP(idp, realm, fixedUriInfo, fixedUriInfo);
             } catch (Exception e) {
-                logger.warn("Error during updating OPenId Federation Identity Provider", e);
+                logger.warn("Error during updating OpenId Federation Identity Provider", e);
                 idp.setEnabled(false);
                 EventBuilder event = new EventBuilder(realm, session,  new DummyClientConnection("127.0.0.1"))
                         .event(EventType.FEDERATION_EXPIRATION)
-                        .detail("type", "identity-provider")
+                        .detail("type", idp.getProviderId())
                         .detail("alias", alias);
                 event.success();
             }

@@ -39,7 +39,7 @@ public class StartUpTasks implements ScheduledTask {
                 long delay = idp.getConfig().get(IdentityProviderModel.LAST_REFRESH_TIME) == null ? Long.parseLong(idp.getConfig().get(IdentityProviderModel.REFRESH_PERIOD)) * 1000 : Long.parseLong(idp.getConfig().get(IdentityProviderModel.LAST_REFRESH_TIME)) + (Long.parseLong(idp.getConfig().get(IdentityProviderModel.REFRESH_PERIOD)) * 1000) - Time.currentTimeMillis();
                 timer.schedule(taskRunner, delay > 60 * 1000 ? delay : 60 * 1000, Long.valueOf(idp.getConfig().get(IdentityProviderModel.REFRESH_PERIOD)) * 1000, realm.getId() + "_AutoUpdateIdP_" + idp.getAlias());
             });
-            session.identityProviders().getAllStream(Map.of(IdentityProviderModel.ENABLED, "true", IdentityProviderModel.PROVIDER_ID, "openid-federation"), null, null).forEach(identityProvider -> {
+            session.identityProviders().getAllStream(Map.of(IdentityProviderModel.ENABLED, "true", IdentityProviderModel.PROVIDER_ID, OpenIdFederationIdPExpirationTask.OPENID_FEDERATION_EXPLICIT), null, null).forEach(identityProvider -> {
                 OpenIdFederationIdPExpirationTask task = new OpenIdFederationIdPExpirationTask(identityProvider.getAlias(), realm.getId());
                 long expiration = Long.valueOf(identityProvider.getConfig().get(OIDCConfigAttributes.EXPIRATION_TIME)) * 1000 - Time.currentTimeMillis();
                 ClusterAwareScheduledTaskRunner taskRunner = new ClusterAwareScheduledTaskRunner(session.getKeycloakSessionFactory(), task, expiration);
