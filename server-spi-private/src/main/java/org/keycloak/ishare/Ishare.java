@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import org.keycloak.common.util.Base64Url;
@@ -50,6 +51,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.databind.JsonNode;
 import org.jboss.logging.Logger;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -158,7 +160,7 @@ class ISHARECertificateClaim extends ISHAREClaim {
     public String certificateType;
 
     @JsonProperty("x5c")
-    public List<String> x5c;
+    public JsonNode x5c;
 
     @JsonProperty("x5t#s256")
     public String x5tS256;
@@ -218,10 +220,10 @@ class JWEHeaderCerts implements Serializable {
 public class Ishare {
 
     private static final Logger logger = Logger.getLogger(Ishare.class);
+    private static final AtomicBoolean LEGACY_REGISTRY_X5C_WARNED = new AtomicBoolean();
     public static final String CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
     private static final String SUB_FOR_AUTHORIZATION = "urn:TBD";
     private static final List<Algorithm> JWS_HEADER_APPROVED_ALGORITHMS = Stream.of(Algorithm.RS256, Algorithm.RS384, Algorithm.RS512).toList();
-    private static final int MIN_RSA_KEY_SIZE = 2048;
 
     String iSHARESatellitePartyId;
     String iSHARESatelliteBaseUrl;
@@ -576,14 +578,12 @@ public class Ishare {
             return false;
         }
 
-        // 3. Validate matching active x509Certificate claim (leaf cert is x5c.get(0))
+        // 3. Match the client certificate against an active x509Certificate claim.
         boolean atLeastOneCert = partyInfo.claims.stream()
                 .filter(ISHARECertificateClaim.class::isInstance)
                 .map(ISHARECertificateClaim.class::cast)
                 .filter(claim -> isClaimActive(claim, now))
-                .anyMatch(cert -> cert.x5c != null
-                        && !cert.x5c.isEmpty()
-                        && normalizeCert(clientCert).equals(normalizeCert(cert.x5c.get(0))));
+                .anyMatch(claim -> matchesRegisteredCertificate(clientCert, claim));
 
         if (!atLeastOneCert) {
             logger.error("Error validating parties token. no matching active certificate found in jwt");
@@ -592,8 +592,35 @@ public class Ishare {
         return atLeastOneCert;
     }
 
-    private String normalizeCert(String cert) {
-        return cert == null ? "" : cert.replaceAll("\\s+", "");
+    static boolean matchesRegisteredCertificate(String clientCert, ISHARECertificateClaim claim) {
+        JsonNode x5c = claim.x5c;
+        if (x5c == null || clientCert == null || clientCert.isBlank()) {
+            return false;
+        }
+
+        // iSHARE 3.0.1 specifies a leaf-first array. Older registries return the leaf as a string.
+        JsonNode leaf = x5c;
+        if (x5c.isArray()) {
+            for (JsonNode certificate : x5c) {
+                if (!certificate.isTextual() || certificate.textValue().isBlank()) {
+                    return false;
+                }
+            }
+            leaf = x5c.path(0);
+        }
+        if (!leaf.isTextual() || !normalizeCert(clientCert).equals(normalizeCert(leaf.textValue()))) {
+            return false;
+        }
+
+        if (x5c.isTextual() && LEGACY_REGISTRY_X5C_WARNED.compareAndSet(false, true)) {
+            logger.warn("Accepted a legacy string x5c in a Participant Registry x509Certificate claim. "
+                    + "iSHARE 3.0.1 expects an array. This warning is logged once per server instance.");
+        }
+        return true;
+    }
+
+    private static String normalizeCert(String cert) {
+        return cert.replaceAll("\\s+", "");
     }
 
     private boolean isClaimActive(ISHAREClaim claim, Instant now) {
@@ -642,7 +669,7 @@ public class Ishare {
                 JWE jwe = this.getDecryptedJWE(assertion);
 
                 String nested_assertion = new String(jwe.getContent(), StandardCharsets.UTF_8);
-                
+
                 JWSInput jws = new JWSInput(nested_assertion);
                 return jws.readJsonContent(JsonWebToken.class).getOtherClaims();
             } catch (JWEException e) {
