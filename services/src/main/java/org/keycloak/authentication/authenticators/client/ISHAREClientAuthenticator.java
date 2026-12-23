@@ -107,6 +107,8 @@ public class ISHAREClientAuthenticator extends AbstractClientAuthenticator {
             return;
         }
 
+        Ishare.warnIfBareEoriClientId(client_id);
+
         if (client_assertion == null) {
             failBadRequest(Errors.INVALID_CLIENT_CREDENTIALS, "Missing client_assertion parameter");
         }
@@ -129,6 +131,7 @@ public class ISHAREClientAuthenticator extends AbstractClientAuthenticator {
                 failBadRequest(Errors.INVALID_REQUEST,"Ishare client assertion verification failed");
             }
         } catch (Exception e) {
+            e.printStackTrace();
             failBadRequest(Errors.INVALID_REQUEST,"Ishare verification failed: " + e.getMessage());
         }
         logger.info("client assertion verified!");

@@ -301,6 +301,8 @@ public class AuthorizationEndpoint extends AuthorizationEndpointBase {
         ishareRequest = realm.getAttribute(Constants.ISHARE_ENABLED, false) && AuthorizationEndpointRequestParserProcessor.hasScopes(params, Stream.of(Constants.ISHARE_SCOPE, OAuth2Constants.SCOPE_OPENID).toList());
 
         if (ishareRequest) {
+            Ishare.warnIfBareEoriClientId(clientId);
+
             // create client dynamically
             Ishare ishare = new Ishare(session);
 

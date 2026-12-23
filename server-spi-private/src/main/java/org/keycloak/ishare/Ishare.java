@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.keycloak.common.util.Base64Url;
@@ -221,6 +222,7 @@ public class Ishare {
 
     private static final Logger logger = Logger.getLogger(Ishare.class);
     private static final AtomicBoolean LEGACY_REGISTRY_X5C_WARNED = new AtomicBoolean();
+    private static final Pattern BARE_EORI = Pattern.compile("EU\\.EORI\\.[A-Z]{2}[A-Za-z0-9]+");
     public static final String CLIENT_ASSERTION_TYPE = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
     private static final String SUB_FOR_AUTHORIZATION = "urn:TBD";
     private static final List<Algorithm> JWS_HEADER_APPROVED_ALGORITHMS = Stream.of(Algorithm.RS256, Algorithm.RS384, Algorithm.RS512).toList();
@@ -274,6 +276,12 @@ public class Ishare {
                 sb.append(line).append('\n');
             }
             return sb.toString();
+        }
+    }
+
+    public static void warnIfBareEoriClientId(String clientId) {
+        if (clientId != null && BARE_EORI.matcher(clientId).matches()) {
+            logger.warnf("Received iSHARE client_id '%s' without the 'eori:' prefix", clientId);
         }
     }
 
@@ -515,10 +523,11 @@ public class Ishare {
             return false;
         }
 
-        return validatePartiesToken(resp.partyToken, clientId, clientCert, idpEORI);
+        // The Registry resolves the requested client_id via GET /parties/{id}.
+        return validatePartiesToken(resp.partyToken, clientCert, idpEORI);
     }
 
-    private boolean validatePartiesToken(String partiesToken, String clientId, String clientCert, String idpEORI) throws Exception {
+    private boolean validatePartiesToken(String partiesToken, String clientCert, String idpEORI) throws Exception {
         logger.tracef("validate parties token: %s", partiesToken);
         JWSInput jws = new JWSInput(partiesToken);
         if (!validateJwtCert(jws)) {
@@ -550,16 +559,6 @@ public class Ishare {
             return false;
         }
 
-        // 1. Validate party identifier (matches primary id or alsoKnownAs)
-        boolean idMatches = clientId.equals(partyInfo.id) ||
-                (partyInfo.alsoKnownAs != null && partyInfo.alsoKnownAs.contains(clientId));
-
-        if (!idMatches) {
-            logger.errorf("Error validating parties token. invalid id in party token: %s (alsoKnownAs: %s). Should be: %s",
-                    partyInfo.id, partyInfo.alsoKnownAs, clientId);
-            return false;
-        }
-
         if (partyInfo.claims == null || partyInfo.claims.isEmpty()) {
             logger.error("Error validating parties token. No claims found in partyInfo");
             return false;
@@ -567,18 +566,18 @@ public class Ishare {
 
         Instant now = Instant.now();
 
-        // 2. Validate active frameworkCompliance claim for iSHARE
+        // Validate active frameworkCompliance claim for iSHARE
         boolean isCompliant = partyInfo.claims.stream()
                 .filter(ISHAREFrameworkComplianceClaim.class::isInstance)
                 .map(ISHAREFrameworkComplianceClaim.class::cast)
-                .anyMatch(claim -> isClaimActive(claim, now) && "iSHARE".equals(claim.frameworkId));
+                .anyMatch(claim -> isClaimActive(claim, now) && "iSHARE".equalsIgnoreCase(claim.frameworkId));
 
         if (!isCompliant) {
             logger.error("Error validating parties token. party has no active iSHARE frameworkCompliance claim");
             return false;
         }
 
-        // 3. Match the client certificate against an active x509Certificate claim.
+        // Match the client certificate against an active x509Certificate claim.
         boolean atLeastOneCert = partyInfo.claims.stream()
                 .filter(ISHARECertificateClaim.class::isInstance)
                 .map(ISHARECertificateClaim.class::cast)
