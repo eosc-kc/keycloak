@@ -12,6 +12,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.PrivateKey;
+import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.RSAPublicKey;
@@ -23,12 +24,12 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-import org.keycloak.common.util.Base64Url;
 import org.keycloak.common.util.PemUtils;
 import org.keycloak.common.util.Time;
 import org.keycloak.crypto.KeyUse;
@@ -45,6 +46,7 @@ import org.keycloak.jose.jws.JWSInputException;
 import org.keycloak.jose.jws.crypto.RSAProvider;
 import org.keycloak.models.Constants;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.RealmModel;
 import org.keycloak.representations.JsonWebToken;
 import org.keycloak.util.JsonSerialization;
 
@@ -231,12 +233,40 @@ public class Ishare {
     String iSHARESatelliteBaseUrl;
     X509Certificate iSHARE_CA;
     KeycloakSession session;
+    private boolean useTrustedList;
+    private Set<String> registryRoots;
 
     public Ishare(KeycloakSession session) throws RuntimeException {
+        this.session = session;
         if (!init()) {
             throw new RuntimeException("Error initializing iSHARE");
         }
-        this.session = session;
+    }
+
+    private void configure(ISHAREAuthenticatorConfig cfg) throws Exception {
+        iSHARESatellitePartyId = cfg.satelliteId;
+        // Remove trailing slash to avoid double slashes like //parties/
+        iSHARESatelliteBaseUrl = cfg.satelliteUrl != null ? cfg.satelliteUrl.replaceAll("/+$", "") : null;
+
+        RealmModel realm = session != null && session.getContext() != null ? session.getContext().getRealm() : null;
+        useTrustedList = realm.getAttribute(Constants.ISHARE_USE_TRUSTED_LIST, Boolean.FALSE);
+
+        if (!useTrustedList) {
+            // Existing installations keep their single-CA behaviour until explicitly migrated.
+            try (FileInputStream inStream = new FileInputStream(cfg.ishareCaFile)) {
+                CertificateFactory cf = CertificateFactory.getInstance("X.509");
+                iSHARE_CA = (X509Certificate) cf.generateCertificate(inStream);
+            }
+            return;
+        }
+
+        URL registry = new URL(iSHARESatelliteBaseUrl);
+        if (!"https".equalsIgnoreCase(registry.getProtocol()) || registry.getHost().isBlank()
+                || registry.getUserInfo() != null || registry.getQuery() != null || registry.getRef() != null
+                || iSHARESatellitePartyId == null || iSHARESatellitePartyId.isBlank()) {
+            throw new IllegalArgumentException("Trusted list mode requires an HTTPS registry and satellite-id");
+        }
+        registryRoots = IshareCertificates.readRoots(cfg.ishareCaFile);
     }
 
     protected boolean init() {
@@ -251,14 +281,7 @@ public class Ishare {
 
             ISHAREAuthenticatorConfig cfg = JsonSerialization.readValue(configFileContent, ISHAREAuthenticatorConfig.class);
 
-            iSHARESatellitePartyId = cfg.satelliteId;
-            // Remove trailing slash to avoid double slashes like //parties/
-            iSHARESatelliteBaseUrl = cfg.satelliteUrl != null ? cfg.satelliteUrl.replaceAll("/+$", "") : null;
-
-            try (FileInputStream inStream = new FileInputStream(cfg.ishareCaFile)) {
-                CertificateFactory cf = CertificateFactory.getInstance("X.509");
-                iSHARE_CA = (X509Certificate) cf.generateCertificate(inStream);
-            }
+            configure(cfg);
         } catch (Exception e) {
             logger.errorf(e, "Exception during init");
             return false;
@@ -288,9 +311,7 @@ public class Ishare {
     public boolean verifyClientToken(String idpEORI, String prIdpEORI, String incoming_token, String clientId) {
         try {
             JWSInput jws = new JWSInput(incoming_token);
-            if (!validateJwtCert(jws)) {
-                return false;
-            }
+            List<X509Certificate> chain = verifySignedChain(jws);
 
             JsonWebToken token = jws.readJsonContent(JsonWebToken.class);
             logger.debugf("Trying to validate jws token of ishare client authenticator. Token is: %s",
@@ -312,6 +333,7 @@ public class Ishare {
             return verifyClientAtSatellite(
                     clientId,
                     jws.getHeader().getX5c().get(0),
+                    chain,
                     callerId,
                     createSatelliteClientAssertion(callerId, this.session)
             );
@@ -341,8 +363,6 @@ public class Ishare {
             byte[] content = jwe.getContent();
             String client_assertion = new String(content, StandardCharsets.UTF_8);
 
-            logger.infof("Got decrypted JWT token: %s", client_assertion);
-
             return this.verifyAuthorizationClientToken(idpEORI, prIdpEORI, clientId, client_assertion);
         } catch (Exception e) {
             logger.errorf(e, "Exception validating client_assertion");
@@ -353,9 +373,7 @@ public class Ishare {
     public boolean verifyAuthorizationClientToken(String idpEORI, String prIdpEORI, String clientId, String incoming_token) {
         try {
             JWSInput jws = new JWSInput(incoming_token);
-            if (!validateJwtCert(jws)) {
-                return false;
-            }
+            List<X509Certificate> chain = verifySignedChain(jws);
 
             JsonWebToken token = jws.readJsonContent(JsonWebToken.class);
             if (!validateJwtToken(token, idpEORI)) {
@@ -378,6 +396,7 @@ public class Ishare {
             return verifyClientAtSatellite(
                     clientId,
                     jws.getHeader().getX5c().get(0),
+                    chain,
                     callerId,
                     createSatelliteClientAssertion(callerId, this.session)
             );
@@ -445,14 +464,26 @@ public class Ishare {
         }
     }
 
-    private String getAccessTokenFromSatellite(String idpEORI, String client_assertion) throws Exception {
-        String tokenURL = iSHARESatelliteBaseUrl + "/connect/token";
+    private HttpURLConnection openRegistryConnection(String path) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(iSHARESatelliteBaseUrl + path).openConnection();
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(10000);
+        connection.setRequestProperty("Accept", "application/json");
+        return connection;
+    }
 
-        URL url = new URL(tokenURL);
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+    private HttpURLConnection registryGet(String path, String accessToken) throws IOException {
+        HttpURLConnection connection = openRegistryConnection(path);
+        connection.setRequestProperty("Authorization", "Bearer " + accessToken);
+        return connection;
+    }
+
+    private String getAccessTokenFromSatellite(String idpEORI, String client_assertion) throws Exception {
+        HttpURLConnection connection = openRegistryConnection("/connect/token");
         connection.setRequestMethod("POST");
         connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
-        connection.setRequestProperty("Accept", "application/json");
 
         Map<String, String> parameters = new HashMap<>();
         parameters.put("grant_type", "client_credentials");
@@ -482,7 +513,6 @@ public class Ishare {
                 logger.errorf("Couldn't obtain token from Satellite: %s", resp.message != null ? resp.message : "unknown error");
                 return null;
             }
-            logger.tracef("got access token: %s", resp.access_token);
             return resp.access_token;
         } else {
             logger.errorf("Satellite returned error. Statuscode: %d. Error message: %s", status, readBody(connection));
@@ -490,23 +520,41 @@ public class Ishare {
         }
     }
 
-    private boolean verifyClientAtSatellite(String clientId, String clientCert, String idpEORI, String client_assertion) throws Exception {
+    private IshareTrustedList.Snapshot fetchTrustedList(String callerId, String accessToken) throws Exception {
+        HttpURLConnection connection = registryGet("/trustedList", accessToken);
+        try {
+            int status = connection.getResponseCode();
+            if (status != HttpURLConnection.HTTP_OK) {
+                throw new IOException("Participant Registry /trustedList returned HTTP " + status);
+            }
+            IshareTrustedList.Response response = JsonSerialization.readValue(readBody(connection), IshareTrustedList.Response.class);
+            IshareTrustedList.Token token = verifyRegistryToken(response.trustedListToken(), callerId, IshareTrustedList.Token.class);
+            return new IshareTrustedList.Snapshot(IshareTrustedList.eligibleRoots(token.authorities),
+                    IshareTrustedList.cacheUntil(connection, token.getExp()));
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private boolean verifyClientAtSatellite(String clientId, String clientCert, List<X509Certificate> chain,
+                                            String idpEORI, String client_assertion) throws Exception {
+        if (!useTrustedList) {
+            verifyLegacyChain(chain);
+        }
         String access_token = getAccessTokenFromSatellite(idpEORI, client_assertion);
         if (access_token == null) {
             return false;
         }
 
+        if (useTrustedList) {
+            IshareTrustedList.Source source = new IshareTrustedList.Source(session.getContext().getRealm().getId(),
+                    iSHARESatelliteBaseUrl, iSHARESatellitePartyId, idpEORI, registryRoots);
+            IshareCertificates.validatePath(chain, IshareTrustedList.get(source, () -> fetchTrustedList(idpEORI, access_token)));
+        }
+
         // URL-encode clientId so did:ishare:... becomes did%3Aishare%3A...
         String encodedClientId = URLEncoder.encode(clientId, StandardCharsets.UTF_8);
-        String tokenURL = iSHARESatelliteBaseUrl + "/parties/" + encodedClientId;
-        logger.tracef("call %s", tokenURL);
-
-        URL url = new URL(tokenURL);
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-        connection.setRequestMethod("GET");
-        connection.setRequestProperty("Authorization", "Bearer " + access_token);
-        connection.setRequestProperty("Accept", "application/json");
-        connection.connect();
+        HttpURLConnection connection = registryGet("/parties/" + encodedClientId, access_token);
 
         int status = connection.getResponseCode();
         if (status != 200) {
@@ -527,31 +575,27 @@ public class Ishare {
         return validatePartiesToken(resp.partyToken, clientCert, idpEORI);
     }
 
-    private boolean validatePartiesToken(String partiesToken, String clientCert, String idpEORI) throws Exception {
-        logger.tracef("validate parties token: %s", partiesToken);
-        JWSInput jws = new JWSInput(partiesToken);
+    // Only use for responses received directly from the configured HTTPS registry.
+    // The authenticated HTTPS origin supplies the PR signing key in the signed response.
+    private <T extends JsonWebToken> T verifyRegistryToken(String encoded, String callerId, Class<T> type) throws Exception {
+        JWSInput jws = new JWSInput(encoded);
         if (!validateJwtCert(jws)) {
-            logger.error("Error validating parties token. Invalid parties token cert");
-            return false;
+            throw new CertificateException("Invalid Participant Registry signer");
         }
-
-        JsonWebToken token = jws.readJsonContent(JsonWebToken.class);
-        if (!validateJwtToken(token, idpEORI)) {
-            logger.error("Error validating parties token. invalid parties token");
-            return false;
+        T token = jws.readJsonContent(type);
+        if (!validateJwtToken(token, callerId) || !iSHARESatellitePartyId.equals(token.getIssuer())
+                || !iSHARESatellitePartyId.equals(token.getSubject())) {
+            throw new IOException("Invalid Participant Registry token claims");
         }
-
-        // partyToken issuer & subject must be the Participant Registry / Satellite itself
-        if (!iSHARESatellitePartyId.equals(token.getIssuer()) || !iSHARESatellitePartyId.equals(token.getSubject())) {
-            logger.errorf("Error validating parties token. iss/sub (%s / %s) must match satellite ID: %s",
-                    token.getIssuer(), token.getSubject(), iSHARESatellitePartyId);
-            return false;
+        if (useTrustedList && (token.getExp() == null || token.getExp() <= Time.currentTime()
+                || token.getExp() <= token.getIat() || !token.isActive(0))) {
+            throw new IOException("Invalid Participant Registry token lifetime");
         }
+        return token;
+    }
 
-        byte[] contentBytes = Base64Url.decode(jws.getEncodedContent());
-        logger.tracef("token content: %s", new String(contentBytes, StandardCharsets.UTF_8));
-
-        ISHAREPartyToken partyInfoToken = JsonSerialization.readValue(contentBytes, ISHAREPartyToken.class);
+    private boolean validatePartiesToken(String partiesToken, String clientCert, String idpEORI) throws Exception {
+        ISHAREPartyToken partyInfoToken = verifyRegistryToken(partiesToken, idpEORI, ISHAREPartyToken.class);
         ISHAREPartyInfo partyInfo = partyInfoToken.partyInfo;
 
         if (partyInfo == null) {
@@ -689,52 +733,56 @@ public class Ishare {
         }
     }
 
+    // Registry responses must be independently authenticated, even on a cold cache.
     public boolean validateJwtCert(JWSInput jws) throws Exception {
-        JWSHeader header = jws.getHeader();
-        if (header.getAlgorithm() == null || !JWS_HEADER_APPROVED_ALGORITHMS.contains(header.getAlgorithm())) {
-            logger.errorf("Invalid JWT alg: %s. Must be RS256, RS384, or RS512", header.getAlgorithm());
-            return false;
+        List<X509Certificate> chain = verifySignedChain(jws);
+        if (useTrustedList) {
+            IshareCertificates.validatePath(chain, registryRoots);
+        } else {
+            verifyLegacyChain(chain);
         }
-        if (!"JWT".equals(header.getType())) {
-            logger.errorf("Invalid JWT typ: %s. Must be JWT", header.getType());
-            return false;
-        }
-        List<String> x5c = header.getX5c();
-        if (x5c == null || x5c.isEmpty()) {
-            logger.error("x5c header value empty");
-            return false;
-        }
+        return true;
+    }
 
-        // Decode and validate the full certificate chain (leaf -> intermediate -> root)
-        List<X509Certificate> chain = new ArrayList<>();
-        logger.debugf("x5c header (%d certs): %s", x5c.size(), x5c);
-        for (String certB64 : x5c) {
-            X509Certificate c = PemUtils.decodeCertificate(certB64);
-            c.checkValidity(); // Verify notBefore / notAfter
-            if (!(c.getPublicKey() instanceof RSAPublicKey rsaKey) || rsaKey.getModulus().bitLength() < 2048) {
-                logger.error("Invalid certificate in x5c: key must be RSA with at least 2048 bits");
-                return false;
-            }
-            chain.add(c);
-        }
-
-        // Verify each certificate is signed by the next one in the chain
+    private void verifyLegacyChain(List<X509Certificate> chain) throws Exception {
         for (int i = 0; i < chain.size() - 1; i++) {
             chain.get(i).verify(chain.get(i + 1).getPublicKey());
         }
-
-        // Verify the top of the chain is signed by (or equals) the configured iSHARE_CA
         X509Certificate topCert = chain.get(chain.size() - 1);
         if (!topCert.equals(iSHARE_CA)) {
+            logger.debug("Try to verify with iSHARE CA:\n" + iSHARE_CA.toString());
             topCert.verify(iSHARE_CA.getPublicKey());
         }
+    }
 
-        X509Certificate leafCert = chain.get(0);
-        if (jws.getSignature() == null || !RSAProvider.verify(jws, leafCert.getPublicKey())) {
-            logger.error("JWT signature key used does not correspond with public key from the x5c certificate");
-            return false;
+    // Verify proof of possession locally. The caller must still establish trust in the returned chain.
+    private List<X509Certificate> verifySignedChain(JWSInput jws) throws Exception {
+        JWSHeader header = jws.getHeader();
+        if (header.getAlgorithm() == null || !JWS_HEADER_APPROVED_ALGORITHMS.contains(header.getAlgorithm())
+                || !"JWT".equals(header.getType())) {
+            throw new CertificateException("Invalid iSHARE JWT algorithm or type");
         }
-
-        return true;
+        List<String> x5c = header.getX5c();
+        if (x5c == null || x5c.isEmpty()) {
+            throw new CertificateException("Missing iSHARE x5c");
+        }
+        logger.debugf("x5c header (%d certs): %s", x5c.size(), x5c);
+        if (useTrustedList && x5c.size() < 2) {
+            throw new CertificateException("Missing root in iSHARE x5c");
+        }
+        List<X509Certificate> chain = new ArrayList<>();
+        for (String certB64 : x5c) {
+            X509Certificate certificate = PemUtils.decodeCertificate(certB64);
+            certificate.checkValidity();
+            if (!(certificate.getPublicKey() instanceof RSAPublicKey rsaKey)
+                    || rsaKey.getModulus().bitLength() < 2048) {
+                throw new CertificateException("Invalid certificate in x5c: key must be RSA with at least 2048 bits");
+            }
+            chain.add(certificate);
+        }
+        if (jws.getSignature() == null || !RSAProvider.verify(jws, chain.get(0).getPublicKey())) {
+            throw new CertificateException("Invalid iSHARE JWT signature");
+        }
+        return chain;
     }
 }
