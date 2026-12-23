@@ -726,7 +726,6 @@ public class Ishare {
         // Verify the top of the chain is signed by (or equals) the configured iSHARE_CA
         X509Certificate topCert = chain.get(chain.size() - 1);
         if (!topCert.equals(iSHARE_CA)) {
-            logger.debug("Try to verify with iSHARE CA:\n" + iSHARE_CA.toString());
             topCert.verify(iSHARE_CA.getPublicKey());
         }
 
