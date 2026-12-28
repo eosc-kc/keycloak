@@ -6,10 +6,12 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 
+import org.jboss.logging.Logger;
 import org.keycloak.common.util.Time;
 import org.keycloak.representations.JsonWebToken;
 
@@ -17,6 +19,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 public class IshareTrustedList {
+    private static final Logger logger = Logger.getLogger(IshareTrustedList.class);
+
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Response(String trustedListToken) {
     }
@@ -52,13 +56,23 @@ public class IshareTrustedList {
 
     // Serialize refreshes only for the same realm, registry and trust configuration.
     private synchronized Set<String> getOrRefresh(Callable<Snapshot> fetch) throws Exception {
-        if (current != null && Time.currentTime() < current.expiresAt()) {
+        long now = Time.currentTime();
+        if (current != null && now < current.expiresAt()) {
+            logger.debugf("Trusted list cache hit (%d eligible CA(s), expiresAt=%d, now=%d): %s",
+                    current.fingerprints().size(), current.expiresAt(), now, current.fingerprints());
             return current.fingerprints();
         }
+        logger.debugf("Trusted list cache miss (hadCached=%s, expiresAt=%s, now=%d)",
+                current != null, current != null ? current.expiresAt() : null, now);
         current = null;
         Snapshot fresh = fetch.call();
-        if (Time.currentTime() < fresh.expiresAt()) {
+        if (now < fresh.expiresAt()) {
             current = fresh;
+            logger.debugf("Trusted list cached until %d (%d eligible CA(s))",
+                    fresh.expiresAt(), fresh.fingerprints().size());
+        } else {
+            logger.debugf("Trusted list not cached (expiresAt=%d <= now=%d); %d eligible CA(s)",
+                    fresh.expiresAt(), now, fresh.fingerprints().size());
         }
         return fresh.fingerprints();
     }
@@ -71,14 +85,24 @@ public class IshareTrustedList {
         Set<String> excluded = new HashSet<>();
         for (Authority authority : authorities) {
             String fingerprint = IshareCertificates.normalizeFingerprint(authority.certificateFingerprint());
-            // Conservative local policy. An explicit withdrawal takes precedence over a duplicate grant.
-            if ("valid".equals(authority.validity()) && "granted".equals(authority.status())) {
+            boolean accepted = "valid".equals(authority.validity()) && "granted".equals(authority.status());
+            if (accepted) {
                 eligible.add(fingerprint);
             } else {
                 excluded.add(fingerprint);
             }
+            logger.debugf("Trusted list entry sha256=%s validity=%s status=%s eligible=%s",
+                    fingerprint, authority.validity(), authority.status(), accepted);
         }
         eligible.removeAll(excluded);
+        if (!excluded.isEmpty()) {
+            logger.debugf("Excluded CA fingerprint(s) after conflict/non-grant filter: %s", excluded);
+        }
+        logger.debugf("Eligible trusted CA fingerprint(s) (%d of %d): %s",
+                eligible.size(), authorities.size(), eligible);
+        if (eligible.isEmpty()) {
+            throw new CertificateException("Trusted list contained no valid+granted CA fingerprints");
+        }
         return Set.copyOf(eligible);
     }
 

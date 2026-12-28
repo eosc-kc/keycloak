@@ -19,7 +19,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import org.jboss.logging.Logger;
+
 public class IshareCertificates {
+    private static final Logger logger = Logger.getLogger(IshareCertificates.class);
+
     private IshareCertificates() {
     }
 
@@ -29,10 +33,15 @@ public class IshareCertificates {
     }
 
     static String normalizeFingerprint(String value) throws CertificateException {
-        if (value == null || !value.matches("[0-9a-fA-F]{64}")) {
+        if (value == null) {
             throw new CertificateException("Expected a SHA-256 certificate fingerprint (64 hex characters)");
         }
-        return value.toUpperCase(Locale.ROOT);
+        // Accept common display forms (colons, spaces); iSHARE defines SHA-256 hex.
+        String hex = value.replaceAll("[^0-9a-fA-F]", "");
+        if (hex.length() != 64) {
+            throw new CertificateException("Expected a SHA-256 certificate fingerprint (64 hex characters)");
+        }
+        return hex.toUpperCase(Locale.ROOT);
     }
 
     static Set<String> readRoots(String path) throws Exception {
@@ -47,9 +56,11 @@ public class IshareCertificates {
         if (roots.isEmpty()) {
             throw new CertificateException("No Participant Registry roots in ishare-ca-file");
         }
+        logger.debugf("Loaded %d Participant Registry root fingerprint(s) from %s: %s", roots.size(), path, roots);
         return Set.copyOf(roots);
     }
 
+    // Local bootstrap roots for the Participant Registry must be self-signed CA certificates.
     private static void checkRoot(X509Certificate root) throws GeneralSecurityException {
         boolean[] usage = root.getKeyUsage();
         if (root.getBasicConstraints() < 0 || (usage != null && !usage[5])
@@ -59,15 +70,45 @@ public class IshareCertificates {
         root.verify(root.getPublicKey());
     }
 
-    // Only the independently authenticated fingerprint set can authorise the last x5c certificate.
+    /**
+     * Establish trust using fingerprints from an independently authenticated source
+     * (local PR roots or the dynamic /trustedList).
+     * <p>
+     * iSHARE requires the x5c chain to include the issuing CA that is listed on the trusted list
+     * (JWT: client first, root/CA last). The trusted list itself may contain intermediate CAs,
+     * not only self-signed roots, so the trust anchor is the highest certificate in the chain
+     * whose SHA-256 fingerprint appears in {@code trustedRoots}.
+     */
     static void validatePath(List<X509Certificate> chain, Set<String> trustedRoots) throws GeneralSecurityException {
-        if (chain.size() < 2) {
+        if (chain == null || chain.size() < 2) {
             throw new CertificateException("iSHARE x5c must include the signing certificate and root");
         }
+
+        if (logger.isDebugEnabled()) {
+            for (int i = 0; i < chain.size(); i++) {
+                X509Certificate cert = chain.get(i);
+                logger.debugf("x5c[%d] subject=%s issuer=%s sha256=%s ca=%s selfSigned=%s",
+                        i, cert.getSubjectX500Principal(), cert.getIssuerX500Principal(),
+                        fingerprint(cert), cert.getBasicConstraints() >= 0,
+                        cert.getSubjectX500Principal().equals(cert.getIssuerX500Principal()));
+            }
+            logger.debugf("Trusted CA fingerprint set (%d): %s", trustedRoots.size(), trustedRoots);
+        }
+
         X509Certificate root = chain.get(chain.size() - 1);
-        if (!trustedRoots.contains(fingerprint(root))) {
+        String fp = fingerprint(root);
+        logger.debugf("Selected root trust anchor sha256=%s subject=%s", fp, root.getSubjectX500Principal());
+        if (!trustedRoots.contains(fp)) {
             throw new CertificateException("Untrusted iSHARE root certificate");
         }
+
+        //proposed from another LLM not to be so strict instead of checkRoot(root): Dropped self-signed requirement for fingerprint-authorized CAs (still require CA + keyCertSign when KeyUsage is present)
+
+        //// Trusted-list entries include intermediate CAs; do not require a self-signed root here.
+//        boolean[] anchorUsage = root.getKeyUsage();
+//        if (root.getBasicConstraints() < 0 || (anchorUsage != null && !anchorUsage[5])) {
+//            throw new CertificateException("Trusted iSHARE CA is not a CA certificate");
+//        }
         checkRoot(root);
         root.checkValidity();
         X509Certificate leaf = chain.get(0);

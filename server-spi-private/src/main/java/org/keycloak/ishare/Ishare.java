@@ -529,8 +529,14 @@ public class Ishare {
             }
             IshareTrustedList.Response response = JsonSerialization.readValue(readBody(connection), IshareTrustedList.Response.class);
             IshareTrustedList.Token token = verifyRegistryToken(response.trustedListToken(), callerId, IshareTrustedList.Token.class);
-            return new IshareTrustedList.Snapshot(IshareTrustedList.eligibleRoots(token.authorities),
-                    IshareTrustedList.cacheUntil(connection, token.getExp()));
+            int authorityCount = token.authorities == null ? -1 : token.authorities.size();
+            logger.debugf("Fetched trustedListToken iss=%s sub=%s aud=%s exp=%s authorities=%d",
+                    token.getIssuer(), token.getSubject(), Arrays.toString(token.getAudience()),
+                    token.getExp(), authorityCount);
+            Set<String> eligible = IshareTrustedList.eligibleRoots(token.authorities);
+            long expiresAt = IshareTrustedList.cacheUntil(connection, token.getExp());
+            logger.debugf("Trusted list eligible CA fingerprints=%s cacheUntil=%d", eligible, expiresAt);
+            return new IshareTrustedList.Snapshot(eligible, expiresAt);
         } finally {
             connection.disconnect();
         }
@@ -549,7 +555,10 @@ public class Ishare {
         if (useTrustedList) {
             IshareTrustedList.Source source = new IshareTrustedList.Source(session.getContext().getRealm().getId(),
                     iSHARESatelliteBaseUrl, iSHARESatellitePartyId, idpEORI, registryRoots);
-            IshareCertificates.validatePath(chain, IshareTrustedList.get(source, () -> fetchTrustedList(idpEORI, access_token)));
+            Set<String> trusted = IshareTrustedList.get(source, () -> fetchTrustedList(idpEORI, access_token));
+            logger.debugf("Validating client_id=%s x5c chain (%d certs) against %d trusted CA fingerprint(s)",
+                    clientId, chain.size(), trusted.size());
+            IshareCertificates.validatePath(chain, trusted);
         }
 
         // URL-encode clientId so did:ishare:... becomes did%3Aishare%3A...
